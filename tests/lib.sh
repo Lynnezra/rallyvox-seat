@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # 测试辅助：只用于试验实例 + 假数据。用法：source lib.sh
+# 注意：本目录脚本里的口令（Admin-Trial-2026! 等）是一次性试验实例的占位值；bootstrap / authority / newfeat / nodes
+# 会建账号、改设置、移出成员，切勿对真实社区运行（只对 127.0.0.1 上刚起的假数据实例用）。
 B=${RV_BASE:-http://127.0.0.1:7419}
 W=${RV_TEST_DIR:-$HOME/.cache/rallyvox-seat-tests}/work
 mkdir -p "$W"; umask 077
