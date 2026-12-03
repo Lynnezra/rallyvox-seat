@@ -50,6 +50,8 @@ sudo rallyvox-forward status
 ```sh
 # 开服前（还没建站长）：用开服密钥，经隧道直连源站做自测，再向节点的公网 IP 发 STUN
 node tests/udp-probe.mjs https://<入口主机名> --connect http://<隧道地址>:7419 --setup-token <OWNER_CODE> --expect-ip <节点公网 IP> --udp-host <节点公网 IP>
+# 入口的 HTTPS 已通、但还没建站长时，也可以直接对入口地址做全链路验证（证书 / 反代 / Host 保留 / SDP 候选改写 / UDP 转发一次测完）：
+node tests/udp-probe.mjs https://<入口主机名> --setup-token <OWNER_CODE> --expect-ip <节点公网 IP>
 # 建好站长之后：
 node tests/udp-probe.mjs https://<入口主机名> --user <站长> --pass <密码> --expect-ip <节点公网 IP>
 # ✔ 候选地址与期望一致  ✔ 收到 STUN Binding Success
