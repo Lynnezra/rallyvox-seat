@@ -1,0 +1,27 @@
+# RallyVox 源站：只绑隧道（WireGuard）地址，不发布到公网。入口节点经隧道访问。
+# 用法：cp .env.example .env（填好）→ docker compose up -d。停用只用 docker compose stop。
+name: rallyvox
+
+services:
+  echo-guild:
+    image: ${ECHO_IMAGE:?请在 .env 里设置 ECHO_IMAGE}
+    restart: unless-stopped
+    env_file: .env
+    read_only: true
+    mem_limit: 1g
+    cpus: 3
+    ports:
+      # 绑隧道地址：docker 发布的端口会绕过 ufw，所以靠「只绑隧道地址」收敛暴露面
+      - "${ORIGIN_WG_ADDR:?请在 .env 里设置源站的隧道地址}:7419:7419"
+      # SFU 每个工作线程一个 UDP 端口（SFU_PORT 起连续）；容器内外端口号必须相同。SFU_WORKERS=4 → 3479–3482，多发布几个备用
+      - "${ORIGIN_WG_ADDR}:3479-3486:3479-3486/udp"
+    volumes:
+      - guild-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  guild-data:

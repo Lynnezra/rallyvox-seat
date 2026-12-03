@@ -1,0 +1,23 @@
+# 开机自动应用 UDP 转发规则。安装：
+#   sudo install -m 755 forward-udp.sh /usr/local/sbin/rallyvox-forward
+#   printf 'ORIGIN=<源站的隧道地址>\nPORTS=3479:3482\n' | sudo tee /etc/default/rallyvox-forward
+#   sudo install -m 644 rallyvox-forward.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now rallyvox-forward
+# （习惯把 iptables 写进 /etc/rc.local 的机器，也可以在那里加一行：ORIGIN=<源站的隧道地址> /usr/local/sbin/rallyvox-forward apply）
+[Unit]
+Description=RallyVox voice UDP forward to origin (DNAT + MASQUERADE)
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/default/rallyvox-forward
+ExecStart=/usr/local/sbin/rallyvox-forward apply
+ExecStop=/usr/local/sbin/rallyvox-forward remove
+# 隧道还没起来时 apply 会失败，隔一会儿再试
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

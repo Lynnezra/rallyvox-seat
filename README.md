@@ -1,0 +1,84 @@
+# rallyvox-seat
+
+[RallyVox](https://github.com/rallyvox/rallyvox) v0.5.4 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
+RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改过的 7 个源文件、构建/部署套件和测试脚本。
+*English: RallyVox v0.5.4 + a small patch set so an external system (SeAT) can fully control membership, names and channel access. AGPL-3.0-only.*
+
+## 改了什么
+
+所有开关**默认关闭 = 与上游行为完全一致**。逐文件差异见 `patches/0001-seat-authority.patch`（可干净地打到上游 v0.5.4），被改文件头部都有 `[fork]` 标注。
+
+| 开关 / 端点 | 作用 |
+|---|---|
+| `BOT_REMOVE_PROTECTED=1` | Bot 可以移出 / 拉黑 OW、VP、MA（上游一律 403）。**激活链接、授予身份、sync 改管理层角色仍受保护**：令牌泄露最坏是被删人，夺不了权 |
+| `BOT_DELETE_ORPHAN=1` | Bot 移出后不再属于任何社区的账号一并删除（站长除外）。上游只删成员关系，账号和绑定的 EVE 身份成了孤儿，**同一角色再同步永远 409 `err.eveBoundOther`** |
+| `NAME_MAX=64` | 显示名上限（上游固定 24，默认仍是 24，最大 64）。外部系统拼的「军团-昵称丨角色名」常超 24 |
+| `NAME_LOCKED=1` | 外部系统同步来的成员不能自改昵称（防冒充管理层）；手工账号不受影响 |
+| `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
+| `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），见下表；`GET /api/v1/meta` 的频道多出对应字段 |
+| `EXTRA_ORIGINS=https://a,https://b` | 多入口节点：除 `PUBLIC_ORIGIN` 外，这些 origin 的写请求也算同源（上游只认 `PUBLIC_ORIGIN` 一个）。其余 Origin 仍一律 403 |
+| `SFU_PUBLIC_IPS=主机名=IP,…` | 多入口节点：SFU 是 ICE-lite，SDP 里只有一个候选地址（`SFU_PUBLIC_IP`）。按玩家所用入口主机名（`Host` 头）把候选地址换成该节点的公网 IP，节点用 UDP 转发把语音接到源站。部署见 `deploy/README.md` |
+| `GET /source` → `SOURCE_URL` | AGPL §13 源码入口，部署修改版时**必须**把 `SOURCE_URL` 设成本仓库的公开地址 |
+| 修复上游 bug | 只设了权限组、没设最低身份的频道，无权者尝试进入时 `roles[undefined].name` 抛 TypeError → 500。现返回 403 `err.roomGroup` |
+
+## 频道访问：三条相互独立的规则
+
+| 规则 | 字段 | 含义 |
+|---|---|---|
+| 进入 | `minRole`、`allowedGroups`（上游已有） | 谁能加入这个频道 |
+| 可见 | `seeMinRole`、`seeGroups` | 谁能**看到**这个隐藏频道（可以只看得见、进不去）。设了任一项频道即对其他人隐藏 |
+| 看人数 | `peekMinRole`、`peekGroups` | 谁能看到频道里有几个人、有谁。没命中、也不管理该频道的人看到的是空频道 |
+
+每条规则内「最低身份」与「权限组」任一命中即通过；都没设 = 该规则未启用。能进入的人一定看得见；自己所在的频道总能看；MA 及以上管理所有非隐藏频道，也能看人。
+过滤在**服务端按人完成**（沿用上游的「真隐身」机制：频道列表、成员的 `room` / `talking`、权限组定义与成员身上的组标签都按人裁剪），没权限的人收到的数据里就没有这些信息。规则目前**只能通过 Bot API 设置**（网页管理界面没有对应控件）。
+
+```sh
+# 例：team-a 仅情报组可进；情报组和指挥组看得见；只有情报组看得到里面有谁
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"allowedGroups":["<情报组id>"],"seeGroups":["<情报组id>","<指挥组id>"],"peekGroups":["<情报组id>"]}' \
+  https://voice.example.com/api/v1/rooms/team-a/access
+```
+
+## 部署（源站 + 入口节点）
+
+`deploy/` 里有生产落地套件：源站 compose / `.env.example`（只绑隧道地址）、节点的 UDP 转发脚本（带 SNAT）与开机 unit、1Panel / OpenResty 与 nginx 的入口反代配置，以及按顺序执行并可回滚的运行手册 `deploy/README.md`。
+
+## 构建与运行
+
+```sh
+docker build -t rallyvox-seat:0.5.4-seat2 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+```
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.5.4-seat2`，并在 `.env` 里加：
+```ini
+BOT_REMOVE_PROTECTED=1
+BOT_DELETE_ORPHAN=1
+NAME_MAX=64
+NAME_LOCKED=1
+SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
+```
+
+## 测试
+
+只对 `127.0.0.1` 上的**假数据**试验实例运行：
+```sh
+cd tests
+OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → 站长会话 → Bot 令牌 → 一个手工账号
+./authority.sh                                           # 移出 OW/VP/MA、孤儿清理、仍受保护项
+./newfeat.sh                                             # 长名字与锁定、语音日志端点、频道三规则与泄露检查
+./nodes.sh                                               # 多入口：SDP 候选地址按 Host 改写、EXTRA_ORIGINS（实例需带 SFU_PUBLIC_IPS / EXTRA_ORIGINS，见脚本头）
+./forward-udp-docker.sh                                  # 在一次性容器里验证 deploy/node/forward-udp.sh（DNAT + SNAT、幂等、可移除）
+node udp-probe.mjs <站点 URL> --user … --pass … --expect-ip <节点 IP>   # 不用浏览器，端到端验证「玩家→节点→源站 SFU」的 UDP 链路
+```
+
+## 跟进上游
+
+1. 取新版本的 `server.mjs`、`server/{core,integrations,rooms}.mjs`、`public/model.js`、`public/i18n/server.js`，对它们 `patch -p1 < patches/0001-seat-authority.patch`；有冲突就手工合并 `[fork]` 段。
+2. 更新 `Dockerfile` 里的 `UPSTREAM` digest 和 `overlay/` 下的文件，重新生成补丁。
+3. 跑上面的三个测试脚本，全绿再构建发布。
+
+## 已知限制
+
+- 三条频道规则没有网页界面，只能由 Bot（SeAT）设置；网页里改频道权限时不会动这些字段，但把频道「取消隐藏」会被拒绝（见 `err.hiddenNeedRole`）。
+- 「可见」组（`seeGroups`）与「进入」组（`allowedGroups`）对看得见该频道的人可见（与上游对可见频道的行为一致）；「看人数」组（`peekGroups`）只给本组成员看。
+- 同步来的账号没有本地密码，首次靠一次性激活链接登录，之后可自设用户名和密码（上游行为）；忘记密码没有官方恢复路径，外部系统可「删除 → 重新同步 → 新激活链接」。
+- 未改动任何前端界面，Windows 桌面壳等客户端行为与上游一致。
