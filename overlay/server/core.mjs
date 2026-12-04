@@ -550,7 +550,7 @@ function stripGroups(member, hide) {
 const talkRoom = talking => (talking && talking !== 'current' && talking !== 'all' && !talking.startsWith('group:') ? talking.replace(/^branch:/, '') : null);
 // 社区里有隐藏频道或设了 peekMinRole 时,按本人能看到的频道与能窥视的语音位置过滤 rooms / members;返回 null 表示与共享视图相同(零开销快速路径)。
 // 同一次推送内按桶缓存:看得到全部频道与全部语音位置的人共用共享视图;其余按身份 | 管辖频道 | 所在频道 | 旁听分桶
-export function privacyView(self, lookup) {
+function baseView(self, lookup) {
   const { shared } = lookup;
   const { guild, rooms } = shared;
   // 临时访客:只下发绑定的 1 个频道(去掉上级关系)与此刻在该频道语音里的成员(另含本人),不下发权限组、旁听与管辖频道
@@ -594,6 +594,35 @@ export function privacyView(self, lookup) {
   const groups = hide.size ? shared.groups.filter(group => !hide.has(group.id)) : shared.groups;
   lookup.views.set(key, view = { key, rooms: visibleRooms, members, groups });
   return view;
+}
+
+// [fork] 组喊话（talking = group:<权限组 id>）的说话态只给：持有该组的人、MA 及以上（管理层）、说话者本人；其他人看到的是「没在说话」，
+// 这样不在组里的人既看不到谁在喊话、也看不到喊给哪个组。此刻没有人在组喊话时零开销，沿用原来的共享视图 / 分桶。
+const shoutGroup = talking => (typeof talking === 'string' && talking.startsWith('group:') ? talking.slice(6) : null);
+const shoutVisible = (viewer, speakerId, groupId) => viewer.id === speakerId || isGlobal(viewer.role) || Boolean(viewer.groups?.includes(groupId));
+// 看不到的组喊话：成员副本按原对象缓存，各桶共用同一个引用（推送按引用缓存序列化、做增量对比）
+const shoutMaskedMembers = new WeakMap();
+const shoutMasked = member => {
+  if (!shoutMaskedMembers.has(member)) shoutMaskedMembers.set(member, { ...member, talking: null });
+  return shoutMaskedMembers.get(member);
+};
+// 社区里此刻的组喊话：[说话者 id, 权限组 id]；同一次推送内只算一遍
+export function privacyView(self, lookup) {
+  const view = baseView(self, lookup);
+  lookup.shouts ??= lookup.shared.members.filter(member => shoutGroup(member.talking)).map(member => [member.id, shoutGroup(member.talking)]);
+  if (!lookup.shouts.length) return view;
+  const hidden = lookup.shouts.filter(([speaker, group]) => !shoutVisible(self, speaker, group)).map(([speaker]) => speaker);
+  if (!hidden.length) return view;
+  // 分桶键必须带上「本人看不到哪几个人的组喊话」：看不到的集合相同的人才能共用同一份成员列表与增量
+  const key = `${view?.key ?? 'all'}|hidden-shout:${hidden.join()}`;
+  let out = lookup.views.get(key);
+  if (!out) {
+    const base = view ?? { rooms: lookup.shared.rooms, members: lookup.shared.members, groups: lookup.shared.groups };
+    const hide = new Set(hidden);
+    out = { ...base, key, members: base.members.map(member => (hide.has(member.id) ? shoutMasked(member) : member)) };
+    lookup.views.set(key, out);
+  }
+  return out;
 }
 
 // 日志涉及的频道(roomIds)与权限组(groupIds);写日志时其中有隐藏频道(含上级隐藏)或私密组就记 secret:
@@ -792,8 +821,11 @@ export function overlayState(id) {
   const g = spot && guildData(spot.guildId);
   const room = g?.rooms.find(item => item.id === spot.room);
   if (!room) return { room: null, members: [] };
+  const viewer = g.members.find(item => item.id === id);
+  // [fork] 叠加页同样不能泄露看不到的组喊话
+  const talkingFor = item => { const talking = presence.get(item.id).talking; const group = shoutGroup(talking); return group && !(viewer && shoutVisible(viewer, item.id, group)) ? null : talking; };
   const members = g.members.filter(item => presence.get(item.id)?.room === room.id)
-    .map(item => ({ name: item.name, role: item.role, muted: Boolean(item.muted), talking: presence.get(item.id).talking, priority: Boolean(presence.get(item.id).priority), gameIdentity: publicMember(item).gameIdentity }));
+    .map(item => ({ name: item.name, role: item.role, muted: Boolean(item.muted), talking: talkingFor(item), priority: Boolean(presence.get(item.id).priority), gameIdentity: publicMember(item).gameIdentity }));
   return { room: room.name, members };
 }
 

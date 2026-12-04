@@ -181,10 +181,10 @@ export function canHear(speaker, listener, rooms) {
 }
 
 // 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话);
-// 组内喊话:MA 及以上可对任意组,其他人只能对自己所在的组(防止跨组骚扰)
+// 组内喊话:只有 CA 及以上(FC 及管理层)能用——普通成员即使持有组(如「全员」组)也不能;MA 及以上可对任意组,CA 只能对自己所在的组(防止跨组骚扰)
 export function canShoutTo(member, target, rooms) {
   if (!member || typeof target !== 'string') return false;
-  if (target.startsWith('group:')) return isGlobal(member.role) || Boolean(member.groups?.includes(target.slice(6)));
+  if (target.startsWith('group:')) return rank(member.role) >= 0 && rank(member.role) <= rank('ca') && (isGlobal(member.role) || Boolean(member.groups?.includes(target.slice(6))));
   if (!target.startsWith('branch:')) return isGlobal(member.role);
   const room = rooms.find(item => item.id === target.slice(7));
   return Boolean(room && !room.parent && (isGlobal(member.role) || (member.role === 'ca' && member.scope === room.id)));

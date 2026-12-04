@@ -46,7 +46,11 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 
 ## 组内喊话（group:<id>）
 
-喊话目标除了频道 / 全员广播，还可以是权限组：`target` 传 `group:<组 id>`，只有当前持有该组的成员能听到，与双方所在的语音频道无关。权限：MA 及以上可对任意组喊话；其他成员只能对自己所在的组喊话，不能借组喊话跨组骚扰。组内喊话不改变频道、不落文本消息；被移出组时服务端立即清掉正在进行的组喊话。
+喊话目标除了频道 / 全员广播，还可以是权限组：`target` 传 `group:<组 id>`，只有当前持有该组的成员能听到，与双方所在的语音频道无关。
+
+- **谁能喊**：只有 CA 及以上（FC 及管理层）。普通成员即使持有某个组（比如人人都在的「全员」组）也不能喊，否则等于全员广播。MA 及以上可对任意组喊话；CA 只能对自己所在的组喊话，不能借组喊话跨组骚扰。
+- **谁看得到谁在喊**：说话态（谁在对哪个组喊话）只下发给「持有该组的成员、MA 及以上、说话者本人」；其他人——包括 OBS 叠加页——看到的是没在说话，既看不到谁在喊，也看不到喊给哪个组。声音本来就只发给组内成员。
+- 组内喊话不改变频道、不落文本消息；被移出组或被降到 CA 以下时，服务端立即清掉正在进行的组喊话。
 
 ## 部署（源站 + 入口节点）
 
@@ -55,9 +59,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat9 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat10 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat9`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat10`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
@@ -80,9 +84,11 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./role-names.sh                                          # 身份显示名：设置 / 读回 / /i18n.js 注入与 ETag / 校验（含注入字符）/ 恢复后与上游逐字节一致
 ./member-max.sh                                          # MEMBER_MAX（只能对一次性的空社区实例跑，会灌几百个假成员；EXPECT_MAX=50|unlimited|500，见脚本头）
 ./local-only.sh                                          # BOT_API_LOCAL_ONLY：直连放行、带反代头 403（含无令牌 / 错令牌也是 403 不是 401）
+./group-shout.sh                                         # 组内喊话：只有 CA 及以上能喊（CA 只能喊自己所在的组）；说话态只给组内成员 / MA 及以上 / 说话者本人看（含 OBS 叠加页）；停止与降级后收回
 ./nodes.sh                                               # 多入口：SDP 候选地址按 Host 改写、EXTRA_ORIGINS（实例需带 SFU_PUBLIC_IPS / EXTRA_ORIGINS，见脚本头）
 ./forward-udp-docker.sh                                  # 在一次性容器里验证 deploy/node/forward-udp.sh（DNAT + SNAT、幂等、可移除）
 node udp-probe.mjs <站点 URL> --user … --pass … --expect-ip <节点 IP>   # 不用浏览器，端到端验证「玩家→节点→源站 SFU」的 UDP 链路
+e2e/groupshout.sh                                       # 真浏览器三人：同组跨频道收得到音频、同频道不在组的人收不到且界面上看不到谁在喊（见 tests/e2e/README.md）
 ```
 
 ## 跟进上游

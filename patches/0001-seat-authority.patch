@@ -120,7 +120,7 @@
  // 强制所有语音走 TURN 中继,适合跨国或严格防火墙(站长面板可覆盖,见下方 turnConfig)
  const envRelayOnly = process.env.ICE_RELAY_ONLY === '1';
  // 同主域多频道切换(可选,默认关闭):几个实例部署在同一主域的不同子域名下时,前端据此写跨子域名的书签 Cookie(rv_guilds)。
-@@ -542,7 +547,7 @@
+@@ -542,10 +547,10 @@
    return cache.get(key);
  }
  // 看不到的频道 id 也不能经旁听、喊话目标、频道监听来源漏出去
@@ -128,7 +128,11 @@
 +const talkRoom = talking => (talking && talking !== 'current' && talking !== 'all' && !talking.startsWith('group:') ? talking.replace(/^branch:/, '') : null);
  // 社区里有隐藏频道或设了 peekMinRole 时,按本人能看到的频道与能窥视的语音位置过滤 rooms / members;返回 null 表示与共享视图相同(零开销快速路径)。
  // 同一次推送内按桶缓存:看得到全部频道与全部语音位置的人共用共享视图;其余按身份 | 管辖频道 | 所在频道 | 旁听分桶
- export function privacyView(self, lookup) {
+-export function privacyView(self, lookup) {
++function baseView(self, lookup) {
+   const { shared } = lookup;
+   const { guild, rooms } = shared;
+   // 临时访客:只下发绑定的 1 个频道(去掉上级关系)与此刻在该频道语音里的成员(另含本人),不下发权限组、旁听与管辖频道
 @@ -559,13 +564,15 @@
      }
      return lookup.views.get(key);
@@ -159,7 +163,43 @@
    const hide = new Set([...lookup.secret].filter(id => !shown.has(id)));
    const members = shared.members.map(member => {
      // 不在语音里的、在看得到且窥视得到的频道里的照常;正在向本人听得到的频道说话(喊话、单向监听、旁听)且所在频道看得到的,保留说话态
-@@ -649,7 +658,7 @@
+@@ -587,6 +596,35 @@
+   return view;
+ }
+ 
++// [fork] 组喊话（talking = group:<权限组 id>）的说话态只给：持有该组的人、MA 及以上（管理层）、说话者本人；其他人看到的是「没在说话」，
++// 这样不在组里的人既看不到谁在喊话、也看不到喊给哪个组。此刻没有人在组喊话时零开销，沿用原来的共享视图 / 分桶。
++const shoutGroup = talking => (typeof talking === 'string' && talking.startsWith('group:') ? talking.slice(6) : null);
++const shoutVisible = (viewer, speakerId, groupId) => viewer.id === speakerId || isGlobal(viewer.role) || Boolean(viewer.groups?.includes(groupId));
++// 看不到的组喊话：成员副本按原对象缓存，各桶共用同一个引用（推送按引用缓存序列化、做增量对比）
++const shoutMaskedMembers = new WeakMap();
++const shoutMasked = member => {
++  if (!shoutMaskedMembers.has(member)) shoutMaskedMembers.set(member, { ...member, talking: null });
++  return shoutMaskedMembers.get(member);
++};
++// 社区里此刻的组喊话：[说话者 id, 权限组 id]；同一次推送内只算一遍
++export function privacyView(self, lookup) {
++  const view = baseView(self, lookup);
++  lookup.shouts ??= lookup.shared.members.filter(member => shoutGroup(member.talking)).map(member => [member.id, shoutGroup(member.talking)]);
++  if (!lookup.shouts.length) return view;
++  const hidden = lookup.shouts.filter(([speaker, group]) => !shoutVisible(self, speaker, group)).map(([speaker]) => speaker);
++  if (!hidden.length) return view;
++  // 分桶键必须带上「本人看不到哪几个人的组喊话」：看不到的集合相同的人才能共用同一份成员列表与增量
++  const key = `${view?.key ?? 'all'}|hidden-shout:${hidden.join()}`;
++  let out = lookup.views.get(key);
++  if (!out) {
++    const base = view ?? { rooms: lookup.shared.rooms, members: lookup.shared.members, groups: lookup.shared.groups };
++    const hide = new Set(hidden);
++    out = { ...base, key, members: base.members.map(member => (hide.has(member.id) ? shoutMasked(member) : member)) };
++    lookup.views.set(key, out);
++  }
++  return out;
++}
++
+ // 日志涉及的频道(roomIds)与权限组(groupIds);写日志时其中有隐藏频道(含上级隐藏)或私密组就记 secret:
+ // 这些频道 / 组以后被删了,无从判断查看者能否看到,带 secret 的日志就只给 OW 与站长
+ export function logMeta(g, roomIds = [], groupIds = []) {
+@@ -649,7 +687,7 @@
    // 跨社区浏览时另给 prioritySpeakers:语音所在社区里此刻我听得到的优先发言者(喊话 / 广播 / 开着优先发言的频道管理者),前端据此压低其余人的音量。
    // 只在跨社区时算(同社区时前端按成员表自己算),免得每次推送都给每个在线的人扫一遍在线表
    if (viewGuildId !== undefined && viewGuildId !== g.id) {
@@ -168,6 +208,19 @@
      view.prioritySpeakers = [];
      for (const [id, other] of presence) {
        if (!other.talking || other.guildId !== g.id || id === userId) continue;
+@@ -783,8 +821,11 @@
+   const g = spot && guildData(spot.guildId);
+   const room = g?.rooms.find(item => item.id === spot.room);
+   if (!room) return { room: null, members: [] };
++  const viewer = g.members.find(item => item.id === id);
++  // [fork] 叠加页同样不能泄露看不到的组喊话
++  const talkingFor = item => { const talking = presence.get(item.id).talking; const group = shoutGroup(talking); return group && !(viewer && shoutVisible(viewer, item.id, group)) ? null : talking; };
+   const members = g.members.filter(item => presence.get(item.id)?.room === room.id)
+-    .map(item => ({ name: item.name, role: item.role, muted: Boolean(item.muted), talking: presence.get(item.id).talking, priority: Boolean(presence.get(item.id).priority), gameIdentity: publicMember(item).gameIdentity }));
++    .map(item => ({ name: item.name, role: item.role, muted: Boolean(item.muted), talking: talkingFor(item), priority: Boolean(presence.get(item.id).priority), gameIdentity: publicMember(item).gameIdentity }));
+   return { room: room.name, members };
+ }
+ 
 --- a/server/integrations.mjs
 +++ b/server/integrations.mjs
 @@ -1,10 +1,13 @@
@@ -688,10 +741,10 @@
  
 -// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话)
 +// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话);
-+// 组内喊话:MA 及以上可对任意组,其他人只能对自己所在的组(防止跨组骚扰)
++// 组内喊话:只有 CA 及以上(FC 及管理层)能用——普通成员即使持有组(如「全员」组)也不能;MA 及以上可对任意组,CA 只能对自己所在的组(防止跨组骚扰)
  export function canShoutTo(member, target, rooms) {
    if (!member || typeof target !== 'string') return false;
-+  if (target.startsWith('group:')) return isGlobal(member.role) || Boolean(member.groups?.includes(target.slice(6)));
++  if (target.startsWith('group:')) return rank(member.role) >= 0 && rank(member.role) <= rank('ca') && (isGlobal(member.role) || Boolean(member.groups?.includes(target.slice(6))));
    if (!target.startsWith('branch:')) return isGlobal(member.role);
    const room = rooms.find(item => item.id === target.slice(7));
    return Boolean(room && !room.parent && (isGlobal(member.role) || (member.role === 'ca' && member.scope === room.id)));
