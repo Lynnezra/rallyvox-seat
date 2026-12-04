@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { t } from './public/i18n.js';
 import { canEnter } from './public/model.js';
-import { baseDomain, body, clearTalk, data, sent, deviceOf, guildBySlug, hostGuild, digest, event, guildData, guildIdsOf, guildView, host, hubFor, isMemberOf, leaveRoom, memberIn, notice, notify, openView, origin, overlayState, overlays, ownerCode, persistUser, pickGuild, placeIn, port, presence, receptionRoom, reject, reply, requestGuild, roomBans, sessionKey, sfuBin, snapshot, store, streams, termParams, userById, voiceHooks, who } from './server/core.mjs';
+import { baseDomain, body, clearTalk, data, defaultGuildId, sent, deviceOf, guildBySlug, hostGuild, digest, event, guildData, guildIdsOf, guildView, host, hubFor, isMemberOf, leaveRoom, memberIn, notice, notify, openView, origin, overlayState, overlays, ownerCode, persistUser, pickGuild, placeIn, port, presence, receptionRoom, reject, reply, requestGuild, roomBans, sessionKey, sfuBin, snapshot, store, streams, termParams, userById, voiceHooks, who } from './server/core.mjs';
 import { dropVoice, routeVoice, startSfu, stopSfu } from './server/sfu.mjs';
 import * as auth from './server/auth.mjs';
 import { liveTempLink } from './server/auth.mjs';
@@ -102,6 +102,22 @@ function assetFile(asset) {
   return entry;
 }
 
+// [fork] /i18n.js 末尾追加社区自定义的身份显示名(Bot API 的 POST /api/v1/role-names 设置)。没设置时原样返回,与上游完全一致。
+// 按「原文件 ETag + 追加内容」缓存:没改动就不重复拼接 / 算摘要;名字一变 ETag 跟着变,浏览器重新验证后即用新名字
+const labeledCache = new Map();
+function labeledAsset(base, snippet) {
+  if (!snippet) return base;
+  const key = `${base.etag}|${snippet}`;
+  let entry = labeledCache.get(key);
+  if (!entry) {
+    const bytes = Buffer.concat([base.bytes, Buffer.from(snippet)]);
+    entry = { bytes, etag: `"${createHash('sha256').update(bytes).digest('base64url').slice(0, 22)}"` };
+    if (labeledCache.size >= 16) labeledCache.clear();
+    labeledCache.set(key, entry);
+  }
+  return entry;
+}
+
 function canSeeChatFile(user, id) {
   const room = store.imageRoom(id);
   if (!room) return store.fileOwner(id) === user.id;
@@ -144,7 +160,7 @@ async function handle(req, res) {
       res.setHeader('Content-Security-Policy', htmlCsp);
       res.setHeader('X-Frame-Options', 'DENY');
     }
-    const { bytes, etag } = assetFile(asset);
+    const { bytes, etag } = asset === 'i18n.js' ? labeledAsset(assetFile(asset), integrations.roleLabelsSnippet(guildData(hostGuild(req)?.id || defaultGuildId())?.settings.roleNames)) : assetFile(asset);
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, 'Permissions-Policy': 'microphone=(self), camera=()' };
     if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
     res.writeHead(200, headers);

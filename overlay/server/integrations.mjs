@@ -1,13 +1,13 @@
 // 外部集成:EVE 同步与 SSO 回调、外部管理 Bot API(/api/v1/*)、一次性激活、外部接口令牌
 // [fork 2026-12-03] 本文件在上游 v0.6.1 基础上做了修改（AGPL-3.0 §5 修改声明）：
 //   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / BOT_API_LOCAL_ONLY（默认全部关闭 = 与上游行为一致）；
-//   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
+//   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）、POST /api/v1/role-names（身份显示名）；开关 MEMBER_MAX（成员数上限，默认 500）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
-import { t } from '../public/i18n.js';
+import { t, zh } from '../public/i18n.js';
 import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/model.js';
-import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
+import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
 import { createTempLink, purgeGuildTemps, revokeTempLink } from './auth.mjs';
@@ -143,7 +143,7 @@ async function eveCallback(res, pending, code) {
       next = result.next;
     } else {
       if (cfg.authority !== 'builtin') eveFail('externalOnly');
-      if (g.members.filter(item => !item.temp).length >= 500) eveFail('memberLimit');
+      if (g.members.filter(item => !item.temp).length >= memberMax) eveFail('memberLimit');
       if (banned(g, holderUser.name, pending.device, holderUser.id, holderUser.devices, holderUser.identities)) eveFail('banned');
       const hit = eve.evaluate(cfg, [identity], g.rooms);
       if (!hit && cfg.unmatched !== 'guest') eveFail('notAllowed');
@@ -157,7 +157,7 @@ async function eveCallback(res, pending, code) {
   }
   // 新账号:外部接管模式不自动建号;内置规则模式按规则给身份,陌生人按策略拒绝或设为游客
   if (cfg.authority !== 'builtin') eveFail('externalOnly');
-  if (g.members.filter(item => !item.temp).length >= 500) eveFail('memberLimit');
+  if (g.members.filter(item => !item.temp).length >= memberMax) eveFail('memberLimit');
   const hit = eve.evaluate(cfg, [identity], g.rooms);
   if (!hit && cfg.unmatched !== 'guest') eveFail('notAllowed');
   const base = cfg.syncNickname ? eve.nickname(identity) : [...character.name].slice(0, 128).join('');
@@ -201,6 +201,18 @@ const botAdoptOrphan = process.env.BOT_ADOPT_ORPHAN === '1';
 // 且在校验令牌之前就拒绝,外面既用不了、也探测不出令牌是否有效。SeAT 走 WG / 内网直连源站,不带这两个头,不受影响。
 // (上游的入口反代把 /api/v1/ 一并转给源站,不带令牌返回 401——令牌一旦泄露,公网上就能直接用;同 /internal/tls-ask 的「带转发头即公网」约定)
 const botLocalOnly = process.env.BOT_API_LOCAL_ONLY === '1';
+// [fork] 身份显示名:外部系统(SeAT)把 OW / VP / … 显示成自己的叫法(如 SeAT 小队名)。存在 settings.roleNames(身份 id → 名字,≤20 字),
+// 界面靠服务端在 /i18n.js 末尾追加一句 Object.assign(zh / en, …) 生效:不改客户端代码、不动上游 i18n.js 本体,刷新页面后可见。
+// 名字会注入前端字典(前端可能用 innerHTML 渲染字典字符串),所以拒绝 < > & " ' ` 与控制字符:令牌泄露也做不成存储型 XSS
+const roleLabelKeys = { owner: ['role.owner', 'role.owner.short'], vp: ['role.vp', 'role.vp.short'], ma: ['role.ma', 'role.ma.short'], ca: ['role.ca', 'role.ca.short'], ca2: ['role.ca2', 'role.ca2.short'],
+  member: ['role.member'], vip: ['role.vip'], guest: ['role.guest'] };
+export function roleLabelsSnippet(roleNames) {
+  const labels = {};
+  for (const [role, keys] of Object.entries(roleLabelKeys)) {
+    if (typeof roleNames?.[role] === 'string' && roleNames[role]) for (const key of keys) labels[key] = roleNames[role];
+  }
+  return Object.keys(labels).length ? `\n// [fork] 社区自定义的身份显示名\n{ const labels = ${JSON.stringify(labels)}; Object.assign(zh, labels); Object.assign(en, labels); }\n` : '';
+}
 function dropOrphan(subject) {
   if (!botDeleteOrphan || guildIdsOf(subject.id).length || userById(subject.id)?.superAdmin) return;
   persist({ ...data, users: data.users.filter(item => item.id !== subject.id) });
@@ -322,7 +334,7 @@ function syncMember(g, members, input) {
     const holders = new Set(claimed.map(item => anyHolder(item.provider, item.id)).filter(Boolean));
     const [orphan] = holders;
     if (holders.size === 1 && !orphan.superAdmin && !guildIdsOf(orphan.id).length) {
-      if (members.length >= 500) reject(409, 'err.memberLimit', termParams(g.settings));
+      if (members.filter(item => !item.temp).length >= memberMax) reject(409, 'err.memberLimit', termParams(g.settings));
       const { dmRead, ...account } = orphan;
       members = [...members, { ...account, role: 'guest', joinedAt: Date.now(), reads: { ...dmRead } }];
       adopted = true;
@@ -340,7 +352,7 @@ function syncMember(g, members, input) {
   const holders = [anyHolder(provider, externalId), ...(given || []).map(item => anyHolder(item.provider, item.id))].filter(Boolean);
   if (holders.some(user => !owners.has(members.find(member => member.id === user.id)))) reject(409, 'err.eveBoundOther');
   if (!existing) {
-    if (members.filter(item => !item.temp).length >= 500) reject(409, 'err.memberLimit', termParams(g.settings));
+    if (members.filter(item => !item.temp).length >= memberMax) reject(409, 'err.memberLimit', termParams(g.settings));
     const baseName = nick || [...externalId].slice(0, 128).join('');
     const name = uniqueName(baseName, undefined, members) || `${[...baseName].slice(0, 123).join('')}#${randomBytes(2).toString('hex')}`;
     const fresh = { id: randomUUID(), username: null, name, role: input.role, ...(scope && { scope }), ...(groups?.length && { groups }), joinedAt: Date.now(), sessions: [],
@@ -402,6 +414,7 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       rooms: g.rooms.map(botRoom),
       groups: (g.settings.groups || []).map(({ id, name }) => ({ id, name })),
       roles: botRoles.map(id => ({ id, name: t('zh-CN', roles[id].name), nameEn: t('en', roles[id].name) })),
+      roleNames: g.settings.roleNames || {},
     });
   }
   if (req.method === 'GET' && path === '/api/v1/members') {
@@ -586,6 +599,31 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     // [fork] 权限组(横向频道权限组)的创建 / 改名:让外部系统(SeAT)把自己的分组(小队)镜像成 RallyVox 的权限组,不必在网页里一个个手建。
     // 请求体 { names: ["组名", …] }(批量,最多 maxGroups 个;已有同名组原样返回、不重复建)、{ name } 或 { rename: <组 id>, name }。
     // 名字规则与网页一致:最长 20 字、不分大小写不能重名、一个社区最多 maxGroups 个。不开放删除(组可能仍被频道规则引用,删除留给站长在网页里做)
+    case '/api/v1/role-names': {
+      // [fork] {"names":{"owner":"总指挥","vp":"…","ca":"FC"}}:只改给出的身份;空字符串 / null = 恢复 RallyVox 默认名。八个身份都能改(owner vp ma ca ca2 member vip guest)
+      need('members:write');
+      if (!input.names || typeof input.names !== 'object' || Array.isArray(input.names)) reject(400, 'err.params');
+      const next = { ...(g.settings.roleNames || {}) };
+      for (const [role, raw] of Object.entries(input.names)) {
+        if (!Object.hasOwn(roleLabelKeys, role) || (raw !== null && typeof raw !== 'string')) reject(400, 'err.params');
+        const label = [...(raw ?? '').trim()].slice(0, 20).join('');
+        if (/[<>&"'`\u0000-\u001f\u007f\u2028\u2029]/.test(label)) reject(400, 'err.roleName');
+        if (label) next[role] = label;
+        else delete next[role];
+      }
+      // 生效后的名字(自定义或默认)不能重名,否则界面上分不出谁是谁
+      const shown = new Map();
+      for (const role of Object.keys(roleLabelKeys)) {
+        const name = next[role] || zh[`role.${role}`];
+        if (shown.has(name.toLowerCase())) reject(409, 'err.roleNameTaken', { name });
+        shown.set(name.toLowerCase(), role);
+      }
+      if (JSON.stringify(next) !== JSON.stringify(g.settings.roleNames || {})) {
+        persistGuild(g, withLog({ ...g, settings: { ...g.settings, roleNames: next } }, actor, 'log.roleNames', { name: Object.entries(next).map(([role, name]) => `${role}=${name}`).join('、') || '—' }));
+        notify();
+      }
+      return reply(res, 200, { roleNames: next });
+    }
     case '/api/v1/groups': {
       need('members:write');
       const list = g.settings.groups || [];

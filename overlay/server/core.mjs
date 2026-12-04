@@ -22,6 +22,11 @@ if (ownerCode.length < 12 || (invite && (invite.length < 12 || invite === ownerC
 export const setupToken = createHash('sha256').update(`rallyvox-setup-v1:${ownerCode}`).digest('hex').slice(0, 32);
 const iceServers = JSON.parse(process.env.ICE_SERVERS || '[]');
 export const trustProxy = process.env.TRUST_PROXY === '1';
+// [fork] MEMBER_MAX:每个社区的成员数上限(不含临时访客)。上游把 500 写死在 6 处判断里;这里改成开关:不设 = 500(与上游一致),
+// 正整数 = 该上限,0(或 unlimited)= 不设上限。成员总数只影响首次连接的快照体积与 O(成员数) 的遍历(之后的状态推送是增量补丁);
+// 单机语音的承载以「同时在线」计(上游压测 300 人)。上限也是一道保险:令牌泄露 / 同步出 bug 时,账号不会无限增长
+const memberMaxRaw = String(process.env.MEMBER_MAX ?? '').trim().toLowerCase();
+export const memberMax = ['0', 'unlimited', 'infinite'].includes(memberMaxRaw) ? Infinity : Math.floor(Number(memberMaxRaw)) > 0 ? Math.floor(Number(memberMaxRaw)) : 500;
 // 强制所有语音走 TURN 中继,适合跨国或严格防火墙(站长面板可覆盖,见下方 turnConfig)
 const envRelayOnly = process.env.ICE_RELAY_ONLY === '1';
 // 同主域多频道切换(可选,默认关闭):几个实例部署在同一主域的不同子域名下时,前端据此写跨子域名的书签 Cookie(rv_guilds)。
