@@ -1,6 +1,6 @@
 // 外部集成:EVE 同步与 SSO 回调、外部管理 Bot API(/api/v1/*)、一次性激活、外部接口令牌
 // [fork 2026-12-03] 本文件在上游 v0.5.4 基础上做了修改（AGPL-3.0 §5 修改声明）：
-//   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / EVE_BIND_LOCKED / NAME_MAX（默认全部关闭 = 与上游行为一致）；
+//   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / NAME_MAX（默认全部关闭 = 与上游行为一致）；
 //   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -191,6 +191,11 @@ const botDeleteOrphan = process.env.BOT_DELETE_ORPHAN === '1';
 // [fork] EVE_BIND_LOCKED=1:EVE 角色绑定由外部系统(SeAT)管理,成员本人不能「解绑 / 设为主角色」。
 // (上游允许:设了用户名密码后把全部 EVE 角色解绑,账号就脱离外部系统——它按 identities 反查成员,找不到就不再检查资格、失格也不会被移出)
 const eveBindLocked = process.env.EVE_BIND_LOCKED === '1';
+// [fork] BOT_ADOPT_ORPHAN=1:成员被踢出社区(站长在界面里踢出 / 自己退出)后,全局账号和它绑定的 EVE 身份还留在库里,不属于任何社区(孤儿);
+// 外部系统再同步这些角色时,把这个账号接回本社区(保留用户名、密码、语音统计),而不是 409 err.eveBoundOther。
+// 只接「恰好一个」孤儿:站长账号不接;命中多个不同账号、或已有成员占着其中的角色仍 409;被拉黑的照旧 403。
+// (上游里这样的人再也进不来:Bot 的 DELETE 只认本社区成员,清不掉孤儿)
+const botAdoptOrphan = process.env.BOT_ADOPT_ORPHAN === '1';
 function dropOrphan(subject) {
   if (!botDeleteOrphan || guildIdsOf(subject.id).length || userById(subject.id)?.superAdmin) return;
   persist({ ...data, users: data.users.filter(item => item.id !== subject.id) });
@@ -301,6 +306,22 @@ function syncMember(g, members, input) {
     if (!Array.isArray(input.groups) || input.groups.length > maxGroups || input.groups.some(id => !(g.settings.groups || []).some(group => group.id === id))) reject(400, 'err.params');
     groups = [...new Set(input.groups)];
   }
+  // 外部身份全服只属于一个账号(不限本社区)
+  const anyHolder = (p, id) => data.users.find(user => user.identities?.some(item => item.provider === p && item.id === id));
+  // [fork] BOT_ADOPT_ORPHAN=1:这批角色没有本社区成员占着、却都绑在同一个「孤儿」账号(不属于任何社区、不是站长)上时,把它接回来。
+  // 做法:把孤儿账号当作「恰好是本社区成员」放进工作副本(账号字段原样带上,角色等成员字段先占位),下面的更新逻辑照常刷新名字 / 身份 / 角色 / 权限组
+  const claimed = [{ provider, id: externalId }, ...(given || [])];
+  let adopted = false;
+  if (botAdoptOrphan && !claimed.some(item => find(item.provider, item.id))) {
+    const holders = new Set(claimed.map(item => anyHolder(item.provider, item.id)).filter(Boolean));
+    const [orphan] = holders;
+    if (holders.size === 1 && !orphan.superAdmin && !guildIdsOf(orphan.id).length) {
+      if (members.length >= 500) reject(409, 'err.memberLimit', termParams(g.settings));
+      const { dmRead, ...account } = orphan;
+      members = [...members, { ...account, role: 'guest', joinedAt: Date.now(), reads: { ...dmRead } }];
+      adopted = true;
+    }
+  }
   // 外部 ID 与身份列表里的角色只能属于同一个成员
   const owners = new Set([find(provider, externalId), ...(given || []).map(item => find(item.provider, item.id))].filter(Boolean));
   if (owners.size > 1) reject(409, 'err.eveBoundOther');
@@ -310,7 +331,6 @@ function syncMember(g, members, input) {
   const identities = given || existing?.identities || [{ provider, id: externalId }];
   if (banned(g, existing?.name || nick, null, existing?.id, existing?.devices, [{ provider, id: externalId }, ...identities])) reject(403, 'err.banned', termParams(g.settings));
   // 外部身份全服只属于一个账号:已绑在不是本社区成员的账号上就拒绝,不能借 Bot 把别人拉进来或抢走身份
-  const anyHolder = (p, id) => data.users.find(user => user.identities?.some(item => item.provider === p && item.id === id));
   const holders = [anyHolder(provider, externalId), ...(given || []).map(item => anyHolder(item.provider, item.id))].filter(Boolean);
   if (holders.some(user => !owners.has(members.find(member => member.id === user.id)))) reject(409, 'err.eveBoundOther');
   if (!existing) {
@@ -333,9 +353,9 @@ function syncMember(g, members, input) {
   const roleChanged = next.role !== existing.role || next.scope !== existing.scope;
   const removed = (existing.groups || []).filter(id => !next.groups?.includes(id));
   const groupsChanged = removed.length > 0 || (next.groups || []).some(id => !existing.groups?.includes(id));
-  const changed = roleChanged || groupsChanged || next.name !== existing.name || JSON.stringify(next.identities) !== JSON.stringify(existing.identities);
+  const changed = adopted || roleChanged || groupsChanged || next.name !== existing.name || JSON.stringify(next.identities) !== JSON.stringify(existing.identities);
   if (!changed) next = existing;
-  return { member: next, existing, created: false, guarded, shared, roleChanged, groupsChanged, removed, changed, members: changed ? members.map(item => (item.id === existing.id ? next : item)) : members };
+  return { member: next, existing, created: adopted, guarded, shared, roleChanged, groupsChanged, removed, changed, members: changed ? members.map(item => (item.id === existing.id ? next : item)) : members };
 }
 // 同步写库之后的善后(只管本社区的语音):降为游客按游客处理;身份变了或被撤了组,收回说话态;已无权留在当前频道的移回接待频道
 function afterSync(g, results) {

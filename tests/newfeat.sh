@@ -40,7 +40,7 @@ chk "limit=3 时返回 3 条" "$(printf '%s' "$BODY" | jq -r '.items|length')" "
 chk "按时间从旧到新" "$(printf '%s' "$BODY" | jq -r '[.items[].at]|. == sort')" "true"
 LAST=$(printf '%s' "$BODY" | jq -r '.items[-1].at'); FIRSTID=$(printf '%s' "$BODY" | jq -r '.items[0].id')
 bot GET "/api/v1/voice-logs?since=$LAST"; chk "以最后一条的 at 为 since 续取，不重复" "$(printf '%s' "$BODY" | jq -r --arg id "$FIRSTID" '[.items[]|select(.id==$id)]|length')" "0"
-bot GET '/api/v1/voice-logs?since=0&limit=500'; TOTAL=$(printf '%s' "$BODY" | jq -r '.items|length'); call owner GET '/api/audit/voice?limit=100'; chk "条数与网页里的语音日志一致" "$TOTAL" "$(printf '%s' "$BODY" | jq -r '.items|length')"
+bot GET '/api/v1/voice-logs?since=0&limit=500'; TOTAL=$(printf '%s' "$BODY" | jq -r '.items|length'); call owner GET '/api/audit/voice?limit=100'; chk "条数与网页里的语音日志一致（网页一页最多 100 条）" "$(( TOTAL > 100 ? 100 : TOTAL ))" "$(printf '%s' "$BODY" | jq -r '.items|length')"
 bot GET '/api/v1/voice-logs?since=abc'; chk "非法 since 返回 400" "$CODE" "400"
 
 echo; echo "===== N3 频道：进入 / 可见 / 看人数 三规则 ====="
