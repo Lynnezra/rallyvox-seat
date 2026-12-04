@@ -1,21 +1,21 @@
 # rallyvox-seat
 
-[RallyVox](https://github.com/rallyvox/rallyvox) v0.5.4 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
+[RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
 RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改过的 7 个源文件、构建/部署套件和测试脚本。
-*English: RallyVox v0.5.4 + a small patch set so an external system (SeAT) can fully control membership, names and channel access. AGPL-3.0-only.*
+*English: RallyVox v0.6.1 + a small patch set so an external system (SeAT) can fully control membership, names and channel access. AGPL-3.0-only.*
 
 ## 改了什么
 
-所有开关**默认关闭 = 与上游行为完全一致**。逐文件差异见 `patches/0001-seat-authority.patch`（可干净地打到上游 v0.5.4），被改文件头部都有 `[fork]` 标注。
+所有开关**默认关闭 = 与上游行为完全一致**。（0.5.x 版里的 `NAME_MAX` 已退役：上游 0.6.1 把昵称上限提到 128 字，够放「军团-昵称丨角色名」。）逐文件差异见 `patches/0001-seat-authority.patch`（可干净地打到上游 v0.6.1），被改文件头部都有 `[fork]` 标注。
 
 | 开关 / 端点 | 作用 |
 |---|---|
 | `BOT_REMOVE_PROTECTED=1` | Bot 可以移出 / 拉黑 OW、VP、MA（上游一律 403）。**激活链接、授予身份、sync 改管理层角色仍受保护**：令牌泄露最坏是被删人，夺不了权 |
 | `BOT_DELETE_ORPHAN=1` | Bot 移出后不再属于任何社区的账号一并删除（站长除外）。上游只删成员关系，账号和绑定的 EVE 身份成了孤儿，**同一角色再同步永远 409 `err.eveBoundOther`** |
-| `NAME_MAX=64` | 显示名上限（上游固定 24，默认仍是 24，最大 64）。外部系统拼的「军团-昵称丨角色名」常超 24 |
 | `NAME_LOCKED=1` | 外部系统同步来的成员不能自改昵称（防冒充管理层）；手工账号不受影响 |
 | `EVE_BIND_LOCKED=1` | 成员本人不能「解绑 / 设为主角色」EVE 角色（403 `err.eveBindLocked`）。上游允许：设了用户名密码后把全部 EVE 角色解绑，账号就**脱离外部系统**——外部系统按 identities 反查成员，找不到就不再检查资格，失格也不会被移出 |
 | `BOT_ADOPT_ORPHAN=1` | 成员被踢出社区（站长在界面里踢出 / 自己退出）后，账号和绑定的 EVE 身份还留在库里成了「孤儿」（不属于任何社区）。外部系统再同步这些角色时，上游回 **409 `err.eveBoundOther`，那个人再也进不来**（Bot 的 DELETE 只认本社区成员，清不掉孤儿）。开启后把该账号**接回本社区**（保留用户名、密码、语音统计）。只接「恰好一个」孤儿：站长账号不接；命中多个不同账号、或已有成员占着其中的角色仍 409；被拉黑的仍 403 |
+| `BOT_API_LOCAL_ONLY=1` | Bot API（`/api/v1/*`）只收内网直连：请求带 `X-Real-IP` / `X-Forwarded-For`（= 经公网反代进来）一律 **403 `err.botLocalOnly`**，且在校验令牌之前就拒绝，外面连令牌有没有效都探测不出。上游的入口反代会把 `/api/v1/` 一并转给源站，令牌一旦泄露公网上就能直接用；外部系统走内网 / VPN 直连源站（不带这两个头）不受影响。沿用上游 `/internal/tls-ask` 的「带转发头即公网」约定 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
 | `POST /api/v1/groups` | 创建 / 改名权限组（`members:write`）：`{"names":["组名",…]}` 批量创建（已有同名组不重复建、原样返回）、`{"name":…}`、`{"rename":<组 id>,"name":…}`。名字最长 20 字、不分大小写不能重名、每社区最多 100 个；不开放删除（组可能仍被频道规则引用）。让外部系统把自己的分组（如 SeAT 小队）镜像成权限组，不用在网页里一个个手建 |
 | `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），见下表；`GET /api/v1/meta` 的频道多出对应字段 |
@@ -49,15 +49,15 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.5.4-seat5 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat6 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.5.4-seat5`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat6`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
 BOT_ADOPT_ORPHAN=1
 EVE_BIND_LOCKED=1
-NAME_MAX=64
+BOT_API_LOCAL_ONLY=1
 NAME_LOCKED=1
 SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
 ```
@@ -69,7 +69,8 @@ SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
 cd tests
 OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → 站长会话 → Bot 令牌 → 一个手工账号
 ./authority.sh                                           # 移出 OW/VP/MA、孤儿清理、仍受保护项
-./newfeat.sh                                             # 长名字与锁定、语音日志端点、频道三规则与泄露检查
+./newfeat.sh                                             # 名字锁定、语音日志端点、频道三规则与泄露检查
+./local-only.sh                                          # BOT_API_LOCAL_ONLY：直连放行、带反代头 403（含无令牌 / 错令牌也是 403 不是 401）
 ./nodes.sh                                               # 多入口：SDP 候选地址按 Host 改写、EXTRA_ORIGINS（实例需带 SFU_PUBLIC_IPS / EXTRA_ORIGINS，见脚本头）
 ./forward-udp-docker.sh                                  # 在一次性容器里验证 deploy/node/forward-udp.sh（DNAT + SNAT、幂等、可移除）
 node udp-probe.mjs <站点 URL> --user … --pass … --expect-ip <节点 IP>   # 不用浏览器，端到端验证「玩家→节点→源站 SFU」的 UDP 链路
@@ -77,9 +78,9 @@ node udp-probe.mjs <站点 URL> --user … --pass … --expect-ip <节点 IP>   
 
 ## 跟进上游
 
-1. 取新版本的 `server.mjs`、`server/{core,integrations,rooms}.mjs`、`public/model.js`、`public/i18n/server.js`，对它们 `patch -p1 < patches/0001-seat-authority.patch`；有冲突就手工合并 `[fork]` 段。
-2. 更新 `Dockerfile` 里的 `UPSTREAM` digest 和 `overlay/` 下的文件，重新生成补丁。
-3. 跑上面的三个测试脚本，全绿再构建发布。
+1. 三方合并比直接 `patch` 好用：基底 = 当前 `UPSTREAM` 镜像里的 7 个文件（`docker run --rm --entrypoint cat <镜像> /app/<文件>`），我方 = `overlay/`，对方 = 新版本镜像里的同名文件；对每个文件 `git merge-file -L ours -L base -L upstream overlay副本 基底 对方`，冲突处手工合并 `[fork]` 段（0.5.4 → 0.6.1 共 7 处，集中在 `core.mjs`、`integrations.mjs`、`rooms.mjs`）。
+2. 更新 `Dockerfile` 里的 `UPSTREAM` digest 和 `overlay/` 下的文件，对新版本文件重新生成补丁（`diff -u`），并用 `patch -p1` 回放确认与 overlay 逐字节一致。
+3. 跑上面的测试脚本（含 `tests/e2e` 真浏览器），全绿再构建发布。
 
 ## 已知限制
 

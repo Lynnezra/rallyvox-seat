@@ -1,15 +1,16 @@
 // 外部集成:EVE 同步与 SSO 回调、外部管理 Bot API(/api/v1/*)、一次性激活、外部接口令牌
-// [fork 2026-12-03] 本文件在上游 v0.5.4 基础上做了修改（AGPL-3.0 §5 修改声明）：
-//   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / NAME_MAX（默认全部关闭 = 与上游行为一致）；
+// [fork 2026-12-03] 本文件在上游 v0.6.1 基础上做了修改（AGPL-3.0 §5 修改声明）：
+//   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / BOT_API_LOCAL_ONLY（默认全部关闭 = 与上游行为一致）；
 //   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
 import { t } from '../public/i18n.js';
 import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/model.js';
-import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, nameMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
+import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
+import { createTempLink, purgeGuildTemps, revokeTempLink } from './auth.mjs';
 
 // ===== EVE 集成(每个社区各自配置):角色归属刷新、规则同步、退团处置 =====
 const eveStates = new Map();
@@ -21,7 +22,7 @@ function uniqueName(base, selfId, members = []) {
   const taken = name => [...data.users, ...members].some(item => item.id !== selfId && item.name.toLowerCase() === name.toLowerCase());
   if (!taken(base)) return base;
   for (let i = 2; i < 10; i++) {
-    const name = `${[...base].slice(0, nameMax - 2).join('')}#${i}`;
+    const name = `${[...base].slice(0, 126).join('')}#${i}`;
     if (!taken(name)) return name;
   }
   return null;
@@ -142,7 +143,7 @@ async function eveCallback(res, pending, code) {
       next = result.next;
     } else {
       if (cfg.authority !== 'builtin') eveFail('externalOnly');
-      if (g.members.length >= 500) eveFail('memberLimit');
+      if (g.members.filter(item => !item.temp).length >= 500) eveFail('memberLimit');
       if (banned(g, holderUser.name, pending.device, holderUser.id, holderUser.devices, holderUser.identities)) eveFail('banned');
       const hit = eve.evaluate(cfg, [identity], g.rooms);
       if (!hit && cfg.unmatched !== 'guest') eveFail('notAllowed');
@@ -156,11 +157,11 @@ async function eveCallback(res, pending, code) {
   }
   // 新账号:外部接管模式不自动建号;内置规则模式按规则给身份,陌生人按策略拒绝或设为游客
   if (cfg.authority !== 'builtin') eveFail('externalOnly');
-  if (g.members.length >= 500) eveFail('memberLimit');
+  if (g.members.filter(item => !item.temp).length >= 500) eveFail('memberLimit');
   const hit = eve.evaluate(cfg, [identity], g.rooms);
   if (!hit && cfg.unmatched !== 'guest') eveFail('notAllowed');
-  const base = cfg.syncNickname ? eve.nickname(identity) : [...character.name].slice(0, 24).join('');
-  const name = uniqueName(base) || `${[...base].slice(0, 19).join('')}#${randomBytes(2).toString('hex')}`;
+  const base = cfg.syncNickname ? eve.nickname(identity) : [...character.name].slice(0, 128).join('');
+  const name = uniqueName(base) || `${[...base].slice(0, 123).join('')}#${randomBytes(2).toString('hex')}`;
   if (banned(g, name, pending.device, null, null, [identity])) eveFail('banned');
   const fresh = { id: randomUUID(), username: null, name, role: hit?.role || 'guest', ...(hit?.scope && { scope: hit.scope }), joinedAt: Date.now(), createdAt: Date.now(), lastGuildId: g.id, sessions: [], identities: [{ ...identity, main: true }] };
   persistGuild(g, { ...g, members: [...g.members, startSession(res, fresh, true, pending.device)] });
@@ -196,6 +197,10 @@ const eveBindLocked = process.env.EVE_BIND_LOCKED === '1';
 // 只接「恰好一个」孤儿:站长账号不接;命中多个不同账号、或已有成员占着其中的角色仍 409;被拉黑的照旧 403。
 // (上游里这样的人再也进不来:Bot 的 DELETE 只认本社区成员,清不掉孤儿)
 const botAdoptOrphan = process.env.BOT_ADOPT_ORPHAN === '1';
+// [fork] BOT_API_LOCAL_ONLY=1:Bot API(/api/v1/*)只收内网直连。经公网反代进来的请求(反代总会带 X-Real-IP / X-Forwarded-For)一律 403,
+// 且在校验令牌之前就拒绝,外面既用不了、也探测不出令牌是否有效。SeAT 走 WG / 内网直连源站,不带这两个头,不受影响。
+// (上游的入口反代把 /api/v1/ 一并转给源站,不带令牌返回 401——令牌一旦泄露,公网上就能直接用;同 /internal/tls-ask 的「带转发头即公网」约定)
+const botLocalOnly = process.env.BOT_API_LOCAL_ONLY === '1';
 function dropOrphan(subject) {
   if (!botDeleteOrphan || guildIdsOf(subject.id).length || userById(subject.id)?.superAdmin) return;
   persist({ ...data, users: data.users.filter(item => item.id !== subject.id) });
@@ -248,6 +253,7 @@ function diagnostics(g) {
 
 // 仅认 Authorization: Bearer;按令牌限流;最近使用时间距上次记录超过 5 分钟才写库
 function botAuth(req) {
+  if (botLocalOnly && (req.headers['x-forwarded-for'] || req.headers['x-real-ip'])) reject(403, 'err.botLocalOnly');
   const raw = /^Bearer (\S+)$/.exec(req.headers.authorization || '')?.[1];
   const hash = raw && Buffer.from(digest(raw));
   let g;
@@ -326,7 +332,7 @@ function syncMember(g, members, input) {
   const owners = new Set([find(provider, externalId), ...(given || []).map(item => find(item.provider, item.id))].filter(Boolean));
   if (owners.size > 1) reject(409, 'err.eveBoundOther');
   const [existing] = owners;
-  const nick = text(input.name, nameMax);
+  const nick = text(input.name, 128);
   // 防回流(先于外部身份占用检查,被拉黑的角色一律回 403):已拉黑的账号、昵称或外部身份(含预拉黑的角色)不能被定时同步再拉回社区
   const identities = given || existing?.identities || [{ provider, id: externalId }];
   if (banned(g, existing?.name || nick, null, existing?.id, existing?.devices, [{ provider, id: externalId }, ...identities])) reject(403, 'err.banned', termParams(g.settings));
@@ -334,9 +340,9 @@ function syncMember(g, members, input) {
   const holders = [anyHolder(provider, externalId), ...(given || []).map(item => anyHolder(item.provider, item.id))].filter(Boolean);
   if (holders.some(user => !owners.has(members.find(member => member.id === user.id)))) reject(409, 'err.eveBoundOther');
   if (!existing) {
-    if (members.length >= 500) reject(409, 'err.memberLimit', termParams(g.settings));
-    const baseName = nick || [...externalId].slice(0, nameMax).join('');
-    const name = uniqueName(baseName, undefined, members) || `${[...baseName].slice(0, nameMax - 5).join('')}#${randomBytes(2).toString('hex')}`;
+    if (members.filter(item => !item.temp).length >= 500) reject(409, 'err.memberLimit', termParams(g.settings));
+    const baseName = nick || [...externalId].slice(0, 128).join('');
+    const name = uniqueName(baseName, undefined, members) || `${[...baseName].slice(0, 123).join('')}#${randomBytes(2).toString('hex')}`;
     const fresh = { id: randomUUID(), username: null, name, role: input.role, ...(scope && { scope }), ...(groups?.length && { groups }), joinedAt: Date.now(), sessions: [],
       identities: given || [{ provider, id: externalId, name: text(input.name, 37) || externalId, main: true, syncedAt: Date.now() }] };
     return { member: fresh, created: true, changed: true, members: [...members, fresh] };
@@ -353,7 +359,9 @@ function syncMember(g, members, input) {
   const roleChanged = next.role !== existing.role || next.scope !== existing.scope;
   const removed = (existing.groups || []).filter(id => !next.groups?.includes(id));
   const groupsChanged = removed.length > 0 || (next.groups || []).some(id => !existing.groups?.includes(id));
-  const changed = adopted || roleChanged || groupsChanged || next.name !== existing.name || JSON.stringify(next.identities) !== JSON.stringify(existing.identities);
+  // 比较外部身份时忽略 syncedAt(每次同步都是新时间戳),否则带 identities 的定时同步每轮都被判为有变化、整批写库与推送
+  const idsKey = list => JSON.stringify(list?.map(({ syncedAt, ...item }) => item));
+  const changed = adopted || roleChanged || groupsChanged || next.name !== existing.name || idsKey(next.identities) !== idsKey(existing.identities);
   if (!changed) next = existing;
   return { member: next, existing, created: adopted, guarded, shared, roleChanged, groupsChanged, removed, changed, members: changed ? members.map(item => (item.id === existing.id ? next : item)) : members };
 }
@@ -475,6 +483,20 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     persistGuild(g, withLog({ ...g, bans: g.bans.filter(item => item !== ban) }, actor, 'log.unban', { name: ban.name }));
     notify();
     return reply(res, 200, { ok: true });
+  }
+  // 临时访客链接:列表带此刻在线的访客数;完整链接社区设了前缀时走 /g/<前缀>
+  const tempView = link => ({ id: link.id, code: link.code, roomId: link.roomId, label: link.label, allowTalk: link.allowTalk, maxUses: link.maxUses, uses: link.uses, expiresAt: link.expiresAt, by: link.by, at: link.at,
+    online: g.members.filter(member => member.temp?.linkId === link.id && streams.has(member.id)).length });
+  const tempUrl = link => `${base}/${g.settings.slug ? `g/${g.settings.slug}` : ''}#temp=${link.code}`;
+  if (req.method === 'GET' && path === '/api/v1/temp-links') {
+    need('members:read');
+    return reply(res, 200, { links: g.invites.filter(item => item.kind === 'temp' && item.expiresAt > Date.now()).map(tempView) });
+  }
+  if (req.method === 'DELETE' && path.startsWith('/api/v1/temp-links/')) {
+    need('members:write');
+    const purged = revokeTempLink(g, actor, tail('/api/v1/temp-links/'), ['1', 'true'].includes(searchParams.get('purge')));
+    notify();
+    return reply(res, 200, { ok: true, purged });
   }
   if (req.method !== 'POST') reject(404, 'err.notFound');
   // 批量同步放宽到 256 KB(100 人的身份列表),其余接口仍是默认 32 KB
@@ -620,7 +642,7 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       if (known) return reply(res, 200, { ban: botBan(known), created: false });
       const subject = find(provider, externalId);
       if (subject) return banSubject(subject);
-      const ban = { id: randomUUID(), guildId: g.id, userId: null, name: text(input.name, 24) || externalId, devices: [], externalIds: [key], reason, by: actor.name, at: Date.now() };
+      const ban = { id: randomUUID(), guildId: g.id, userId: null, name: text(input.name, 128) || externalId, devices: [], externalIds: [key], reason, by: actor.name, at: Date.now() };
       persistGuild(g, withLog({ ...g, bans: [...g.bans, ban] }, actor, 'log.ban', { name: ban.name }, reason));
       notify();
       return reply(res, 201, { ban: botBan(ban), created: true });
@@ -628,7 +650,7 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     case '/api/v1/members/activate': {
       need('members:write');
       const subject = input.memberId !== undefined ? g.members.find(item => item.id === input.memberId) : find(input.provider, text(String(input.externalId ?? ''), 64));
-      if (!subject) reject(404, 'err.memberMissing');
+      if (!subject || subject.temp) reject(404, 'err.memberMissing');
       if (botProtected(subject.role)) reject(403, 'err.botProtectedRole');
       if (sharedAccount(subject)) reject(403, 'err.botCrossGuild');
       const now = Date.now();
@@ -641,6 +663,18 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       persistGuild(g, withLog(g, actor, 'log.botActivate', subject));
       notify();
       return reply(res, 200, { url: `${base}/api/auth/activate?token=${raw}`, expiresAt });
+    }
+    case '/api/v1/temp-links': {
+      need('members:write');
+      const link = createTempLink(g, actor, input);
+      notify();
+      return reply(res, 201, { link: tempView(link), url: tempUrl(link) });
+    }
+    case '/api/v1/temp-links/purge': {
+      need('members:write');
+      const result = purgeGuildTemps(g, actor, input);
+      notify();
+      return reply(res, 200, { ok: true, ...result });
     }
     case '/api/v1/alerts': {
       need('alerts:write');

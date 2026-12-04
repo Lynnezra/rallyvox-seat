@@ -1,9 +1,9 @@
-# RallyVox「SeAT 权威版」：在上游官方镜像（v0.5.4，按 digest 钉住）上覆盖 5 个源文件，无编译步骤。
+# RallyVox「SeAT 权威版」：在上游官方镜像（v0.6.1，按 digest 钉住）上覆盖 7 个源文件，无编译步骤。
 # 上游：https://github.com/rallyvox/rallyvox （AGPL-3.0）。本仓库的修改说明见 README.md，逐文件差异见 patches/。
-# 构建：docker build -t rallyvox-seat:0.5.4-seat1 .
-ARG UPSTREAM=ghcr.io/rallyvox/rallyvox@sha256:6308711fe69bcbb8bd1da7b461ede089e71baa2f0b186ff50004e276323f5695
+# 构建：docker build -t rallyvox-seat:0.6.1-seat6 .
+ARG UPSTREAM=ghcr.io/rallyvox/rallyvox@sha256:03993ab8db5cbe2f1a793f0eaadf18b71517f8cd5278002128f34fa705da7ce5
 FROM ${UPSTREAM}
 COPY overlay/ /app/
 LABEL org.opencontainers.image.title="rallyvox-seat" \
-      org.opencontainers.image.description="RallyVox v0.5.4 with SeAT-authority patches (Bot API: remove OW/VP/MA, orphan cleanup, voice-logs, room access rules)" \
+      org.opencontainers.image.description="RallyVox v0.6.1 with SeAT-authority patches (Bot API: remove OW/VP/MA, orphan cleanup/adopt, groups, voice-logs, room access rules, local-only)" \
       org.opencontainers.image.licenses="AGPL-3.0-only"

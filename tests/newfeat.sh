@@ -23,12 +23,12 @@ roomsOf() { jq -r '[.rooms[].id]|join(",")' "$W/view-$1.json"; }
 roomOfMember() { jq -r --arg m "$2" '[.members[]|select(.id==$m)] | if length==0 then "无此成员" else (.[0].room|tostring) end' "$W/view-$1.json"; }   # 注意 jq 的 // 会把 null 当成「没有」，所以不用它
 
 echo "===== N1 长名字与名字锁定 ====="
-LONG="ALPHA-十二个汉字的昵称哈哈哈哈丨Xerxes the Magnificent"      # 约 50 字符，超过上游的 24
+LONG="ALPHA-十二个汉字的昵称哈哈哈哈丨Xerxes the Magnificent"      # 约 50 字符（上游 0.5.x 固定 24 字，0.6.1 起 128 字）
 onboard 9301 "$LONG" longname longname
 bot GET "/api/v1/members?provider=eve&externalId=9301"; N=$(printf '%s' "$BODY" | jq -r '.members[0].name'); printf '  存下的名字: %s（%s 字）\n' "$N" "$(printf '%s' "$N" | jq -Rr 'length')"
-chk "超过 24 字的名字完整保留" "$N" "$LONG"
-HUGE=$(printf 'X%.0s' $(seq 1 80))
-bot POST /api/v1/members/sync "$(jq -n --arg n "$HUGE" '{provider:"eve",externalId:"9302",name:$n,role:"member"}')"; chk "超过 64 字的名字截到 64" "$(printf '%s' "$BODY" | jq -r '.member.name|length')" "64"
+chk "超过 24 字的名字完整保留（0.6.1 昵称上限 128）" "$N" "$LONG"
+HUGE=$(printf 'X%.0s' $(seq 1 200))
+bot POST /api/v1/members/sync "$(jq -n --arg n "$HUGE" '{provider:"eve",externalId:"9302",name:$n,role:"member"}')"; chk "超过 128 字的名字截到 128" "$(printf '%s' "$BODY" | jq -r '.member.name|length')" "128"
 call longname POST /api/profile '{"name":"我想改名","bio":"","tags":[],"nameColor":""}'; bot GET "/api/v1/members?provider=eve&externalId=9301"; chk "同步来的成员自改昵称被忽略（NAME_LOCKED）" "$(printf '%s' "$BODY" | jq -r '.members[0].name')" "$LONG"
 call plainuser POST /api/profile '{"name":"手工账号可改名","bio":"","tags":[],"nameColor":""}'; call owner GET /api/state; chk "手工建的账号仍可改昵称" "$(printf '%s' "$BODY" | jq -r '[.members[]|select(.name=="手工账号可改名")]|length')" "1"
 
