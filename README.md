@@ -18,6 +18,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `BOT_API_LOCAL_ONLY=1` | Bot API（`/api/v1/*`）只收内网直连：请求带 `X-Real-IP` / `X-Forwarded-For`（= 经公网反代进来）一律 **403 `err.botLocalOnly`**，且在校验令牌之前就拒绝，外面连令牌有没有效都探测不出。上游的入口反代会把 `/api/v1/` 一并转给源站，令牌一旦泄露公网上就能直接用；外部系统走内网 / VPN 直连源站（不带这两个头）不受影响。沿用上游 `/internal/tls-ask` 的「带转发头即公网」约定 |
 | `MEMBER_MAX=<n>` | 每个社区的成员数上限（不含临时访客）。上游把 500 写死在注册、邀请加入、EVE 登录、Bot 同步 6 处判断里；不设 = 500（与上游一致），正整数 = 该上限，`0`（或 `unlimited`）= 不设上限。上限也是一道保险：令牌泄露 / 同步出 bug 时账号不会无限增长。到顶后新增被拒（409 `err.memberLimit`），已有成员的更新不受影响。容量参考见下文「容量」 |
 | `POST /api/v1/role-names` | 身份显示名（`members:write`）：`{"names":{"owner":"总指挥","ca":"FC"}}` 把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成外部系统自己的叫法（如 SeAT 小队名）；只改给出的身份，空字符串 / `null` = 恢复默认名。名字最长 20 字，不能含尖括号、引号、`&`、反引号和控制字符（防止注入前端字典），生效后不能重名（含另一身份正在用的默认名）。只改显示，不改权限。`GET /api/v1/meta` 多出 `roleNames`。实现：服务端在 `/i18n.js` 末尾追加一句 `Object.assign(zh / en, …)`，不改客户端代码；没设置时与上游逐字节一致；浏览器刷新后可见。名字会出现在**公开**的 `/i18n.js` 里；按请求域名对应的社区（没有则默认社区）取名字，多社区实例不适用 |
+| 悬浮窗 / OBS 叠加页的名字 | 同步来的显示名已含角色名（如「军团-昵称丨角色名」）时，叠加页只显示这一个名字，不再接「/ [缩写] 角色名」——那一段是重复内容，会把一行撑得很长（`.ov-row` 是 `max-content`），浮窗里冒出横向滚动条。昵称不含角色名时仍是上游的「[缩写] 角色名 / 昵称」。另给浮窗加一小段布局补丁（单列 `minmax(0,1fr)` + 行 `border-box`）：名字再长也只会显示省略号，不会撑出横向滚动条（实测：上游在窗口 ≤360px 时就会出，补丁后 200–440px 都不出；内容不变的行宽高与上游逐像素一致）。无开关，纯前端（`overlay-view.js`），主界面不变 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
 | `POST /api/v1/groups` | 创建 / 改名权限组（`members:write`）：`{"names":["组名",…]}` 批量创建（已有同名组不重复建、原样返回）、`{"name":…}`、`{"rename":<组 id>,"name":…}`。名字最长 20 字、不分大小写不能重名、每社区最多 100 个；不开放删除（组可能仍被频道规则引用）。让外部系统把自己的分组（如 SeAT 小队）镜像成权限组，不用在网页里一个个手建 |
 | `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），见下表；`GET /api/v1/meta` 的频道多出对应字段 |
@@ -59,9 +60,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat10 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat11 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat10`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat11`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
@@ -85,6 +86,7 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./member-max.sh                                          # MEMBER_MAX（只能对一次性的空社区实例跑，会灌几百个假成员；EXPECT_MAX=50|unlimited|500，见脚本头）
 ./local-only.sh                                          # BOT_API_LOCAL_ONLY：直连放行、带反代头 403（含无令牌 / 错令牌也是 403 不是 401）
 ./group-shout.sh                                         # 组内喊话：只有 CA 及以上能喊（CA 只能喊自己所在的组）；说话态只给组内成员 / MA 及以上 / 说话者本人看（含 OBS 叠加页）；停止与降级后收回
+./overlay-view.sh                                        # 悬浮窗 / 叠加页的名字渲染（纯函数，在一次性容器里跑镜像里的文件，不需要实例）：显示名已含角色名时不再重复接一段
 ./nodes.sh                                               # 多入口：SDP 候选地址按 Host 改写、EXTRA_ORIGINS（实例需带 SFU_PUBLIC_IPS / EXTRA_ORIGINS，见脚本头）
 ./forward-udp-docker.sh                                  # 在一次性容器里验证 deploy/node/forward-udp.sh（DNAT + SNAT、幂等、可移除）
 node udp-probe.mjs <站点 URL> --user … --pass … --expect-ip <节点 IP>   # 不用浏览器，端到端验证「玩家→节点→源站 SFU」的 UDP 链路
