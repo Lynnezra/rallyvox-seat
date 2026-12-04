@@ -14,6 +14,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `BOT_DELETE_ORPHAN=1` | Bot 移出后不再属于任何社区的账号一并删除（站长除外）。上游只删成员关系，账号和绑定的 EVE 身份成了孤儿，**同一角色再同步永远 409 `err.eveBoundOther`** |
 | `NAME_MAX=64` | 显示名上限（上游固定 24，默认仍是 24，最大 64）。外部系统拼的「军团-昵称丨角色名」常超 24 |
 | `NAME_LOCKED=1` | 外部系统同步来的成员不能自改昵称（防冒充管理层）；手工账号不受影响 |
+| `EVE_BIND_LOCKED=1` | 成员本人不能「解绑 / 设为主角色」EVE 角色（403 `err.eveBindLocked`）。上游允许：设了用户名密码后把全部 EVE 角色解绑，账号就**脱离外部系统**——外部系统按 identities 反查成员，找不到就不再检查资格，失格也不会被移出 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
 | `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），见下表；`GET /api/v1/meta` 的频道多出对应字段 |
 | `EXTRA_ORIGINS=https://a,https://b` | 多入口节点：除 `PUBLIC_ORIGIN` 外，这些 origin 的写请求也算同源（上游只认 `PUBLIC_ORIGIN` 一个）。其余 Origin 仍一律 403 |
@@ -46,12 +47,13 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.5.4-seat2 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.5.4-seat3 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.5.4-seat2`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.5.4-seat3`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
+EVE_BIND_LOCKED=1
 NAME_MAX=64
 NAME_LOCKED=1
 SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat

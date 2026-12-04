@@ -1,6 +1,6 @@
 // 外部集成:EVE 同步与 SSO 回调、外部管理 Bot API(/api/v1/*)、一次性激活、外部接口令牌
 // [fork 2026-12-03] 本文件在上游 v0.5.4 基础上做了修改（AGPL-3.0 §5 修改声明）：
-//   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / NAME_MAX（默认全部关闭 = 与上游行为一致）；
+//   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / EVE_BIND_LOCKED / NAME_MAX（默认全部关闭 = 与上游行为一致）；
 //   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -188,6 +188,9 @@ const botRemoveProtected = process.env.BOT_REMOVE_PROTECTED === '1';
 // [fork] BOT_DELETE_ORPHAN=1:被外部系统移出后不再属于任何社区的账号一并删除(站长除外),释放用户名与外部身份,之后可被重新同步
 // (上游只删成员关系,账号与 EVE 身份留成孤儿,同一角色再同步会 409 err.eveBoundOther)
 const botDeleteOrphan = process.env.BOT_DELETE_ORPHAN === '1';
+// [fork] EVE_BIND_LOCKED=1:EVE 角色绑定由外部系统(SeAT)管理,成员本人不能「解绑 / 设为主角色」。
+// (上游允许:设了用户名密码后把全部 EVE 角色解绑,账号就脱离外部系统——它按 identities 反查成员,找不到就不再检查资格、失格也不会被移出)
+const eveBindLocked = process.env.EVE_BIND_LOCKED === '1';
 function dropOrphan(subject) {
   if (!botDeleteOrphan || guildIdsOf(subject.id).length || userById(subject.id)?.superAdmin) return;
   persist({ ...data, users: data.users.filter(item => item.id !== subject.id) });
@@ -716,6 +719,7 @@ export const routes = {
   },
   '/api/account/eve': ({ input, actor, g }) => {
     // 本人管理已绑定的 EVE 角色:设为主角色 / 解绑
+    if (eveBindLocked) reject(403, 'err.eveBindLocked');
     const list = actor.identities || [];
     const target = list.find(item => item.provider === 'eve' && item.id === String(input.id));
     if (!target) reject(404, 'err.eveCharacter');
