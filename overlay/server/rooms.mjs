@@ -98,12 +98,13 @@ export const routes = {
       if (!guestCanTalk(actor, input.target === 'current' && room ? roomView(room) : null)) reject(403, 'err.guestListen');
       // 分层喊话(branch:<顶级频道>):CA 向自己管辖的频道喊话时,在该频道被禁言也不行
       const branch = typeof input.target === 'string' && input.target.startsWith('branch:') && g.rooms.find(item => item.id === input.target.slice(7));
-      if (isMutedIn(actor, input.target === 'current' ? room : branch && !isGlobal(actor.role) ? branch : null)) reject(403, 'err.muted');
+      const group = typeof input.target === 'string' && input.target.startsWith('group:') && (g.settings.groups || []).find(item => item.id === input.target.slice(6));
+      if (isMutedIn(actor, input.target === 'current' || group ? room : branch && !isGlobal(actor.role) ? branch : null)) reject(403, 'err.muted');
       if (input.target !== 'current' && !canShoutTo(actor, input.target, g.rooms)) reject(403, 'err.shout');
       if (input.target === 'current' && !canSpeakIn(actor, roomView(room))) reject(403, room.mode === 'chair' ? 'err.chairTalk' : 'err.queueTalk');
-      if (!['all', 'current'].includes(input.target) && !branch && !g.rooms.some(room => room.id === input.target)) reject(404, 'err.targetRoom');
-      // 不能向看不到的隐藏频道喊话
-      const aimed = input.target !== 'current' && g.rooms.find(item => item.id === String(input.target).replace(/^branch:/, ''));
+      if (!['all', 'current'].includes(input.target) && !branch && !group && !g.rooms.some(room => room.id === input.target)) reject(404, 'err.targetRoom');
+      // 不能向看不到的隐藏频道喊话(组喊话不落在频道上)
+      const aimed = input.target !== 'current' && !input.target.startsWith('group:') && g.rooms.find(item => item.id === String(input.target).replace(/^branch:/, ''));
       if (aimed && !canSeeRoom(actor, aimed, guildView(g), g.rooms)) reject(404, 'err.targetRoom');
     }
     // 记录开口时间,转发槽位按先开口者优先

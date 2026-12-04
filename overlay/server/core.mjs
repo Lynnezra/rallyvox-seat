@@ -547,7 +547,7 @@ function stripGroups(member, hide) {
   return cache.get(key);
 }
 // 看不到的频道 id 也不能经旁听、喊话目标、频道监听来源漏出去
-const talkRoom = talking => (talking && talking !== 'current' && talking !== 'all' ? talking.replace(/^branch:/, '') : null);
+const talkRoom = talking => (talking && talking !== 'current' && talking !== 'all' && !talking.startsWith('group:') ? talking.replace(/^branch:/, '') : null);
 // 社区里有隐藏频道或设了 peekMinRole 时,按本人能看到的频道与能窥视的语音位置过滤 rooms / members;返回 null 表示与共享视图相同(零开销快速路径)。
 // 同一次推送内按桶缓存:看得到全部频道与全部语音位置的人共用共享视图;其余按身份 | 管辖频道 | 所在频道 | 旁听分桶
 export function privacyView(self, lookup) {
@@ -572,7 +572,7 @@ export function privacyView(self, lookup) {
   const roleKey = `${self.role}|${self.scope ?? ''}|${self.groups.filter(id => lookup.secret.has(id)).sort().join()}`;
   if (!lookup.full.has(roleKey)) lookup.full.set(roleKey, rooms.every(room => canPeekRoom({ ...self, room: null }, room, guild, rooms)));
   if (lookup.full.get(roleKey)) return null;
-  const key = `${roleKey}|${self.room ?? ''}|${self.listening.join()}`;
+  const key = `${roleKey}|${self.room ?? ''}|${self.listening.join()}|${(self.groups || []).join()}`;
   let view = lookup.views.get(key);
   if (view) return view;
   const seen = new Set(rooms.filter(room => canSeeRoom(self, room, guild, rooms)).map(room => room.id));
@@ -658,7 +658,7 @@ export function voiceOf(userId, viewGuildId) {
   // 跨社区浏览时另给 prioritySpeakers:语音所在社区里此刻我听得到的优先发言者(喊话 / 广播 / 开着优先发言的频道管理者),前端据此压低其余人的音量。
   // 只在跨社区时算(同社区时前端按成员表自己算),免得每次推送都给每个在线的人扫一遍在线表
   if (viewGuildId !== undefined && viewGuildId !== g.id) {
-    const listener = { id: userId, room: spot.room, listening: spot.listening || [] };
+    const listener = { id: userId, room: spot.room, listening: spot.listening || [], groups: self?.groups || [] };
     view.prioritySpeakers = [];
     for (const [id, other] of presence) {
       if (!other.talking || other.guildId !== g.id || id === userId) continue;

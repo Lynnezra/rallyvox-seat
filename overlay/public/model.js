@@ -165,7 +165,7 @@ export function canSpeakIn(member, room) {
   return true;
 }
 
-// talking 的取值:'current' 本频道、'all' 全员广播、<频道 id> 定向喊话、'branch:<顶级频道 id>' 分层喊话(该频道及其全部二级频道)
+// talking 的取值:'current' 本频道、'all' 全员广播、<频道 id> 定向喊话、'branch:<顶级频道 id>' 分层喊话(该频道及其全部二级频道)、'group:<权限组 id>' 组内喊话
 // 在本频道说话另有两条单向监听(只认一跳,不链式传递):收听者所在频道监听着说话者的频道(room.listenFrom),或收听者本人正在旁听它(listening)
 export function canHear(speaker, listener, rooms) {
   if (!speaker?.room || !listener?.room || !speaker.talking || speaker.id === listener.id) return false;
@@ -176,12 +176,15 @@ export function canHear(speaker, listener, rooms) {
     const branch = speaker.talking.slice(7);
     return listener.room === branch || rooms?.find(room => room.id === listener.room)?.parent === branch;
   }
+  if (speaker.talking.startsWith('group:')) return Boolean(listener.groups?.includes(speaker.talking.slice(6)));
   return speaker.talking === 'all' || speaker.talking === listener.room;
 }
 
-// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话)
+// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话);
+// 组内喊话:MA 及以上可对任意组,其他人只能对自己所在的组(防止跨组骚扰)
 export function canShoutTo(member, target, rooms) {
   if (!member || typeof target !== 'string') return false;
+  if (target.startsWith('group:')) return isGlobal(member.role) || Boolean(member.groups?.includes(target.slice(6)));
   if (!target.startsWith('branch:')) return isGlobal(member.role);
   const room = rooms.find(item => item.id === target.slice(7));
   return Boolean(room && !room.parent && (isGlobal(member.role) || (member.role === 'ca' && member.scope === room.id)));

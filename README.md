@@ -1,7 +1,7 @@
 # rallyvox-seat
 
 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
-RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改过的 8 个源文件、构建/部署套件和测试脚本。
+RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改过的 10 个源文件、构建/部署套件和测试脚本。
 *English: RallyVox v0.6.1 + a small patch set so an external system (SeAT) can fully control membership, names and channel access. AGPL-3.0-only.*
 
 ## 改了什么
@@ -44,6 +44,10 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   https://voice.example.com/api/v1/rooms/team-a/access
 ```
 
+## 组内喊话（group:<id>）
+
+喊话目标除了频道 / 全员广播，还可以是权限组：`target` 传 `group:<组 id>`，只有当前持有该组的成员能听到，与双方所在的语音频道无关。权限：MA 及以上可对任意组喊话；其他成员只能对自己所在的组喊话，不能借组喊话跨组骚扰。组内喊话不改变频道、不落文本消息；被移出组时服务端立即清掉正在进行的组喊话。
+
 ## 部署（源站 + 入口节点）
 
 `deploy/` 里有生产落地套件：源站 compose / `.env.example`（只绑隧道地址）、节点的 UDP 转发脚本（带 SNAT）与开机 unit、1Panel / OpenResty 与 nginx 的入口反代配置，以及按顺序执行并可回滚的运行手册 `deploy/README.md`。
@@ -51,9 +55,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat7 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat9 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat7`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat9`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1

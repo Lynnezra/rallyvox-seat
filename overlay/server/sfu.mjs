@@ -174,8 +174,9 @@ export function routeVoice() {
   scheduleHoldExpiry(holders.length ? Math.ceil(Math.min(...holders.map(holder => holder.until)) / 1000) * 1000 : Infinity);
   const candidates = [...speakers, ...holders];
   for (const [id, spot] of presence) {
-    const listener = { id, room: spot.room, listening: spot.listening || [] };
-    const rooms = guildData(spot.guildId)?.rooms || [];
+    const g = guildData(spot.guildId);
+    const listener = { id, room: spot.room, listening: spot.listening || [], groups: g?.members.find(member => member.id === id)?.groups || [] };
+    const rooms = g?.rooms || [];
     // 严格按社区隔离:只转发同一社区的说话者(别的社区的全员广播也听不到);
     // 粘滞槽位只留给同频道的人;经监听 / 旁听跨频道听到的不占粘滞
     const chosen = candidates.filter(speaker => speaker.guildId === spot.guildId && (speaker.until ? speaker.id !== id && speaker.room === spot.room : canHear(speaker, listener, rooms))).slice(0, sfuSlots).map(speaker => speaker.id);
