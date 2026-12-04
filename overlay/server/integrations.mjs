@@ -1,7 +1,7 @@
 // 外部集成:EVE 同步与 SSO 回调、外部管理 Bot API(/api/v1/*)、一次性激活、外部接口令牌
 // [fork 2026-12-03] 本文件在上游 v0.5.4 基础上做了修改（AGPL-3.0 §5 修改声明）：
 //   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / NAME_MAX（默认全部关闭 = 与上游行为一致）；
-//   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
+//   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
@@ -561,6 +561,43 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     }
     // 拉黑:{ memberId } 拉黑社区内已有成员;{ provider, externalId, name? } 按外部身份拉黑——有绑定它的成员就一并移出,还没进过社区的角色写预拉黑记录。
     // 同一外部身份已在黑名单里时幂等返回 200 created: false
+    // [fork] 权限组(横向频道权限组)的创建 / 改名:让外部系统(SeAT)把自己的分组(小队)镜像成 RallyVox 的权限组,不必在网页里一个个手建。
+    // 请求体 { names: ["组名", …] }(批量,最多 maxGroups 个;已有同名组原样返回、不重复建)、{ name } 或 { rename: <组 id>, name }。
+    // 名字规则与网页一致:最长 20 字、不分大小写不能重名、一个社区最多 maxGroups 个。不开放删除(组可能仍被频道规则引用,删除留给站长在网页里做)
+    case '/api/v1/groups': {
+      need('members:write');
+      const list = g.settings.groups || [];
+      const named = value => text(value, 20) || reject(400, 'err.groupName');
+      const save = (groups, code, name) => persistGuild(g, withLog({ ...g, settings: { ...g.settings, groups } }, actor, code, { name }));
+      if (input.rename !== undefined) {
+        const group = list.find(item => item.id === input.rename) || reject(404, 'err.groupMissing');
+        const name = named(input.name);
+        if (list.some(item => item.id !== group.id && item.name.toLowerCase() === name.toLowerCase())) reject(409, 'err.groupDuplicate');
+        if (name !== group.name) {
+          save(list.map(item => (item === group ? { ...item, name } : item)), 'log.groupRename', `${group.name} → ${name}`);
+          notify();
+        }
+        return reply(res, 200, { group: { id: group.id, name }, created: false });
+      }
+      const wanted = Array.isArray(input.names) ? input.names : input.name !== undefined ? [input.name] : reject(400, 'err.params');
+      if (!wanted.length || wanted.length > maxGroups) reject(400, 'err.params');
+      const next = [...list];
+      const out = wanted.map(raw => {
+        const name = named(raw);
+        const hit = next.find(item => item.name.toLowerCase() === name.toLowerCase());
+        if (hit) return { id: hit.id, name: hit.name, created: false };
+        if (next.length >= maxGroups) reject(409, 'err.groupLimit', { max: maxGroups });
+        const group = { id: randomUUID(), name };
+        next.push(group);
+        return { ...group, created: true };
+      });
+      const created = out.filter(item => item.created);
+      if (created.length) {
+        save(next, 'log.groupCreate', created.map(item => item.name).join('、'));
+        notify();
+      }
+      return reply(res, created.length ? 201 : 200, { groups: out });
+    }
     case '/api/v1/bans': {
       need('members:write');
       const reason = text(input.reason, 80);

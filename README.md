@@ -17,6 +17,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `EVE_BIND_LOCKED=1` | 成员本人不能「解绑 / 设为主角色」EVE 角色（403 `err.eveBindLocked`）。上游允许：设了用户名密码后把全部 EVE 角色解绑，账号就**脱离外部系统**——外部系统按 identities 反查成员，找不到就不再检查资格，失格也不会被移出 |
 | `BOT_ADOPT_ORPHAN=1` | 成员被踢出社区（站长在界面里踢出 / 自己退出）后，账号和绑定的 EVE 身份还留在库里成了「孤儿」（不属于任何社区）。外部系统再同步这些角色时，上游回 **409 `err.eveBoundOther`，那个人再也进不来**（Bot 的 DELETE 只认本社区成员，清不掉孤儿）。开启后把该账号**接回本社区**（保留用户名、密码、语音统计）。只接「恰好一个」孤儿：站长账号不接；命中多个不同账号、或已有成员占着其中的角色仍 409；被拉黑的仍 403 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
+| `POST /api/v1/groups` | 创建 / 改名权限组（`members:write`）：`{"names":["组名",…]}` 批量创建（已有同名组不重复建、原样返回）、`{"name":…}`、`{"rename":<组 id>,"name":…}`。名字最长 20 字、不分大小写不能重名、每社区最多 100 个；不开放删除（组可能仍被频道规则引用）。让外部系统把自己的分组（如 SeAT 小队）镜像成权限组，不用在网页里一个个手建 |
 | `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），见下表；`GET /api/v1/meta` 的频道多出对应字段 |
 | `EXTRA_ORIGINS=https://a,https://b` | 多入口节点：除 `PUBLIC_ORIGIN` 外，这些 origin 的写请求也算同源（上游只认 `PUBLIC_ORIGIN` 一个）。其余 Origin 仍一律 403 |
 | `SFU_PUBLIC_IPS=主机名=IP,…` | 多入口节点：SFU 是 ICE-lite，SDP 里只有一个候选地址（`SFU_PUBLIC_IP`）。按玩家所用入口主机名（`Host` 头）把候选地址换成该节点的公网 IP，节点用 UDP 转发把语音接到源站。部署见 `deploy/README.md` |
@@ -48,9 +49,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.5.4-seat4 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.5.4-seat5 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.5.4-seat4`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.5.4-seat5`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
