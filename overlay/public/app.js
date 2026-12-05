@@ -1,5 +1,7 @@
-import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, rank, readHubGuilds, roles, roomPath } from './model.js';
+import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeRoom, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hiddenIn, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, rank, readHubGuilds, roles, roomPath } from './model.js';
 import { activeSeconds, canUseNameColor, hoursToNext, levelIcons, nameColors } from './model.js';
+// [fork] 频道移动：界面只在候选落点上调用纯函数 moveError 判断能否放下，服务端仍会完整校验
+import { moveError, movePlan, subtreeIds } from './room-move.js';
 import { currentLanguage, t, termFor, translatePage } from './i18n.js';
 import { setupTerms, termPresets } from './i18n/html.js';
 import { Voice, probeVoice, voiceDebug } from './voice.js';
@@ -164,6 +166,38 @@ const roomOf = member => rooms().find(room => room.id === member?.room);
 const canMoveMember = member => member.room && canModerate(state.member, member, roomOf(member));
 const moveTarget = (member, room) => member.room !== room.id && canMoveTo(state.member, member, room, state.guild, rooms());
 const moveMember = (member, room) => api('/api/moderate', { member, action: 'move', room }).catch(error => notify(error.message));
+// [fork] 频道拖拽：是否给这一行加 draggable 只按规则 1 的角色 / 可见范围判断（渲染时还没有候选上级，
+// 所以不能直接调 moveError）；真正的落点仍由下面的 roomMoveError 逐个候选校验。手机没有拖拽，只能走设置里的「移动到…」
+const canMoveRoom = room => {
+  const self = state.member;
+  if (!self || !room || isMobile()) return false;
+  if (isGlobal(self.role)) return canSeeRoom(self, room, state.guild, rooms());
+  // CA 只能移动其管辖范围里面的频道（不含 scope 频道本身；roomPath 不含自己）
+  return self.role === 'ca' && Boolean(self.scope) && roomPath(room).includes(self.scope);
+};
+// [fork] 浏览器端传 members: []（不做管辖冲突检查，服务端用真实成员表兜底）；levels 缺省按默认两级
+const roomMoveError = (room, parentId) => moveError({
+  actor: state.member, room, parentId, rooms: rooms(), members: [], guild: state.guild,
+  levels: state.roomLevels ?? 2, receptionId: state.guild?.reception,
+});
+// [fork] 移动会不会改变隐藏状态：把 movePlan 的结果拼成「移动后的频道表」，再逐个子树频道比较 hiddenIn。
+// 隐藏是沿祖先继承的，所以只看被移频道本身不够；path 为 undefined 时要删键，和写库语义一致。
+function roomMoveHides(room, parentId) {
+  const list = rooms();
+  const plan = movePlan(list, room.id, parentId);
+  const after = list.map(item => {
+    const next = plan.get(item.id);
+    if (!next) return item;
+    const copy = { ...item, parent: next.parent };
+    if (next.path === undefined) delete copy.path;
+    else copy.path = next.path;
+    return copy;
+  });
+  const afterById = new Map(after.map(item => [item.id, item]));
+  const beforeById = new Map(list.map(item => [item.id, item]));
+  return [...subtreeIds(list, room.id)].some(id => hiddenIn(beforeById.get(id), list) !== hiddenIn(afterById.get(id), after));
+}
+const moveRoom = (room, parentId) => api('/api/room-move', { room: room.id, parent: parentId }).catch(error => notify(error.message));
 const hasRoomNotice = room => room.notice && Number(localStorage.getItem(`echo-notice-${room.id}`)) < room.noticeAt;
 // CA/CA2 在悬停提示里带上管辖频道
 const roleTitle = member => `${roleLabel(member.role)}${member.scope ? ` · ${roomName(member.scope)}` : ''}`;
@@ -350,7 +384,9 @@ function renderTree() {
     // 我正在旁听的频道:行内一个小耳机
     const listenMark = self?.listening?.includes(room.id) ? `<svg class="lock listen-mark" role="img" aria-label="${tr('app.listen.mark')}"><title>${tr('app.listen.mark')}</title><use href="#i-head"/></svg>` : '';
     const queue = room.queue?.list || [];
-    const link = `<button class="room-link ${cls}" type="button" data-room="${room.id}" title="${tr('app.room.doubleClick', { description: esc(room.description || room.name) })}" ${selected === room.id ? 'aria-current="true"' : ''}>
+    // [fork] 有资格移动的频道行才可拖；成员拖拽仍是 data-member + 自己的 MIME，两者互不干扰
+    const movable = canMoveRoom(room);
+    const link = `<button class="room-link ${cls}" type="button" data-room="${room.id}"${movable ? ' draggable="true"' : ''} title="${tr('app.room.doubleClick', { description: esc(room.description || room.name) })}" ${selected === room.id ? 'aria-current="true"' : ''}>
       ${toggle}${icon('speaker')}<span class="name truncate">${esc(room.name)}</span>${reception}${tag}${hidden}${lock}${listenMark}${unread ? `<span class="unread-count${mention ? ' mention' : ''}" title="${tr(mention ? 'app.unread.mention' : 'app.unread.count', { count: unread })}">${mention ? '@' : ''}${unread}</span>` : ''}${occupants.length && showCounts ? `<span class="room-count">${occupants.length}</span>` : ''}</button>`;
     const children = [{ key: `room:${room.id}`, html: link }];
     // 手机上触屏不好双击:频道行右侧给一个「进语音」按钮(桌面端不显示,仍是双击进入)
@@ -2152,6 +2188,92 @@ $('#channels').ondrop = event => {
   moveMember(draggedMember, link.dataset.room);
   draggedMember = undefined;
 };
+
+// [fork] 频道拖拽：频道用独立的 MIME（application/x-echo-room），与上面的成员拖拽互不干扰。
+// 「移到顶层」落点放在 #channels 外面：renderTree 的 patchRows 会清掉容器里没有 rowKey 的节点。
+let draggedRoom;
+const roomTopDrop = document.createElement('button');
+roomTopDrop.type = 'button';
+roomTopDrop.id = 'room-drop-top';
+roomTopDrop.className = 'room-link room-drop-top';
+roomTopDrop.hidden = true;
+$('#channels').insertAdjacentElement('afterend', roomTopDrop);
+// 只补一点点样式，复用 .room-link / .drop-target 的现有观感，不去覆盖大 CSS 文件
+const roomDropStyle = document.createElement('style');
+roomDropStyle.textContent = '#room-drop-top{margin-top:6px;border:1px dashed var(--line)}#room-drop-top.drop-target{border-color:var(--green)}';
+document.head.append(roomDropStyle);
+const isRoomDrag = event => Boolean(draggedRoom) && Boolean(event.dataTransfer?.types?.includes('application/x-echo-room'));
+const clearRoomDrop = () => document.querySelectorAll('.room-link.drop-target').forEach(node => node.classList.remove('drop-target'));
+function setRoomDragUI(active) {
+  roomTopDrop.hidden = !active || !canShout(state.member?.role) || isMobile();
+  roomTopDrop.innerHTML = active && !roomTopDrop.hidden ? `${icon('speaker')}<span class="name">${esc(tr('app.room.moveDropTop'))}</span>` : '';
+  if (!active) clearRoomDrop();
+}
+// 候选落点：频道行（含它下面的成员行）＝变成它的子频道；树的空白处 / 顶层落点＝移到顶层。
+// 不合法（自己、自己的下级、深度、重名、接待限制、无权移到顶层等）一律不接受放下，也就不高亮。
+function roomDropTarget(event) {
+  if (!isRoomDrag(event)) return null;
+  const room = rooms().find(item => item.id === draggedRoom);
+  if (!room) return null;
+  const link = linkAt(event.target);
+  if (link?.dataset.room) return roomMoveError(room, link.dataset.room) ? null : link;
+  // 只有专用落点和树底部的空白处（事件目标就是 #channels 本身）算「移到顶层」；行与行之间的缝隙、缩进区不接受放下，免得误操作
+  if (!event.target.closest?.('#room-drop-top') && event.target !== $('#channels')) return null;
+  return roomMoveError(room, null) ? null : roomTopDrop;
+}
+function highlightRoomDrop(event) {
+  const link = roomDropTarget(event);
+  if (!link) {
+    // 从合法行移到不合法行时把旧高亮清掉；成员拖拽不归这里管，别误清它的 drop-target
+    if (isRoomDrag(event)) clearRoomDrop();
+    return false;
+  }
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  const shown = $('.room-link.drop-target');
+  if (shown !== link) shown?.classList.remove('drop-target');
+  link.classList.add('drop-target');
+  return true;
+}
+function dropRoom(event) {
+  const link = roomDropTarget(event);
+  if (!link) return;
+  event.preventDefault();
+  const room = rooms().find(item => item.id === draggedRoom);
+  const parentId = link === roomTopDrop ? null : link.dataset.room;
+  draggedRoom = undefined;
+  setRoomDragUI(false);
+  if (!room) return;
+  // 隐藏状态会变时先确认（隐藏是沿祖先继承的，见 roomMoveHides）；取消就不发请求
+  if (roomMoveHides(room, parentId) && !window.confirm(tr('app.room.moveConfirmHidden', { room: room.name }))) return;
+  moveRoom(room, parentId);
+}
+document.addEventListener('dragstart', event => {
+  const id = event.target.closest?.('[draggable="true"][data-room]')?.dataset.room;
+  if (!id || isMobile()) return;
+  const room = rooms().find(item => item.id === id);
+  if (!room || !canMoveRoom(room)) return;
+  draggedRoom = id;
+  event.dataTransfer.setData('application/x-echo-room', id);
+  event.dataTransfer.effectAllowed = 'move';
+  setRoomDragUI(true);
+});
+document.addEventListener('dragend', () => {
+  if (!draggedRoom) return;
+  draggedRoom = undefined;
+  setRoomDragUI(false);
+});
+// 用 addEventListener 叠加，不改上面成员拖拽原有的 on* 处理
+$('#channels').addEventListener('dragover', event => { highlightRoomDrop(event); });
+$('#channels').addEventListener('dragleave', event => {
+  if (isRoomDrag(event) && !event.relatedTarget?.closest?.('#channels')) clearRoomDrop();
+});
+$('#channels').addEventListener('drop', dropRoom);
+roomTopDrop.addEventListener('dragover', event => { highlightRoomDrop(event); });
+roomTopDrop.addEventListener('dragleave', event => {
+  if (!roomTopDrop.contains(event.relatedTarget)) roomTopDrop.classList.remove('drop-target');
+});
+roomTopDrop.addEventListener('drop', dropRoom);
 
 // 进入频道:前端先做权限提示,服务端仍会再次校验
 // 返回是否已在该频道(本来就在或进入成功)

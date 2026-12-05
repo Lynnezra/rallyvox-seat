@@ -51,6 +51,8 @@ const assets = {
   '/app/dialogs.js': ['app/dialogs.js', 'text/javascript; charset=utf-8'],
   '/app/mobile.js': ['app/mobile.js', 'text/javascript; charset=utf-8'],
   '/model.js': ['model.js', 'text/javascript; charset=utf-8'],
+  // [fork] 移动频道的共用纯函数:服务端与浏览器 import 同一份,必须作为静态资源下发(否则前端 app.js 的 import 会 404)。
+  '/room-move.js': ['room-move.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/i18n/app.js': ['i18n/app.js', 'text/javascript; charset=utf-8'],
   '/i18n/html.js': ['i18n/html.js', 'text/javascript; charset=utf-8'],

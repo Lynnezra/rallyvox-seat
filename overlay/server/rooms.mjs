@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { t, termFor } from '../public/i18n.js';
 import { canAssignGroup, canManageGroups, canSeeRoom, canUseNameColor, hasSeeRule, maxGroups, dmPolicies, localizedInitialRooms, nameColors, ruleGroups, visibilityRoles } from '../public/model.js';
+import { moveError, movePlan } from '../public/room-move.js';
 import { assignable, canChangeRole, canDeleteRoom, canEnter, canHaveChildren, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canSetListenFrom, canShout, canShoutTo, canSpeakIn, defaultMicTime, guestCanTalk, hiddenIn, isGlobal, isMutedIn, manages, modes, rank, roles, roomPath } from '../public/model.js';
 import { findInvite, newMembership, smtpConfig, useInvite, validEmail } from './auth.mjs';
 import { afkConfig, backupStatus, listenMax, memberMax, roomLevels, roomMax, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, externalPolicyOf, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
@@ -508,6 +509,38 @@ export const routes = {
     // 改了进入权限或隐藏:本频道与其全部下级(任意深度)里已无权留下的人移回接待频道
     const affected = new Set([room.id, ...(next.hidden || room.hidden ? g.rooms.filter(item => roomPath(item).includes(room.id)).map(item => item.id) : [])]);
     if (next.minRole !== room.minRole || groupsChanged || Boolean(next.hidden) !== Boolean(room.hidden)) evictUnwelcome(g, [...presence].filter(([, spot]) => affected.has(spot.room)).map(([id]) => id));
+  },
+  // [fork] 移动频道(改上级):只改 parent / path,频道在数组里的位置不动;规则与浏览器端共用 public/room-move.js。
+  // path 只保留在第三级,undefined 时删键,保证默认两级的数据与改前逐字节一致。
+  '/api/room-move': ({ res, input, actor, g }) => {
+    if (input.parent !== undefined && input.parent !== null && typeof input.parent !== 'string') reject(400, 'err.params');
+    const parentId = input.parent ?? null;
+    const room = g.rooms.find(item => item.id === input.room);
+    const parent = parentId == null ? null : g.rooms.find(item => item.id === parentId);
+    // 先过规则(含权限,免得无权者借「没变化」绕过 403);moveError 对「目标就是当前上级」返回 null 且不检查现状。
+    const error = moveError({ actor, room, parentId, rooms: g.rooms, members: g.members, guild: guildView(g), levels: roomLevels, receptionId: receptionRoom(g)?.id });
+    if (error) reject(error.status, error.code);
+    // 目标就是当前上级:不是错误,也不写库 / 写日志;明确回 unchanged 供界面判断。
+    if (room && (room.parent ?? null) === parentId) return reply(res, 200, { ok: true, unchanged: true });
+    const plan = movePlan(g.rooms, room.id, parentId);
+    const rooms = g.rooms.map(item => {
+      const change = plan.get(item.id);
+      if (!change) return item;
+      const next = { ...item };
+      if (change.parent === undefined) delete next.parent;
+      else next.parent = change.parent;
+      if (change.path === undefined) delete next.path;
+      else next.path = [...change.path];
+      return next;
+    });
+    // 细节用 i18n code(顶层也走 code),日志 meta 覆盖被移频道与旧 / 新上级;其中有隐藏频道时 logMeta 会带 secret。
+    const from = room.parent ? g.rooms.find(item => item.id === room.parent)?.name : { code: 'log.moveRoomTop' };
+    const to = parent ? parent.name : { code: 'log.moveRoomTop' };
+    const detail = [{ code: 'log.moveRoomDetail', params: { from: from || '', to } }];
+    persistGuild(g, withLog({ ...g, rooms }, actor, 'log.moveRoom', { name: room.name }, detail, {}, logMeta({ ...g, rooms }, [room.id, room.parent, parentId])));
+    // 写库后按最新数据核对:此刻语音在被移子树里的人若已无权留下,移回接待频道(与改频道权限后的做法一致)。
+    const affected = new Set(plan.keys());
+    evictUnwelcome(g, [...presence].filter(([, spot]) => spot.guildId === g.id && affected.has(spot.room)).map(([id]) => id));
   },
   '/api/queue': ({ input, actor, g }) => {
     const room = g.rooms.find(item => item.id === input.room);

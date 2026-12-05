@@ -2,6 +2,13 @@
 
 本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.7.0 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
 
+## 2026-12-06 — `0.7.0-seat27`（移动频道：改上级）
+
+- 新：频道可改上级（`POST /api/room-move`，body `{room, parent}`；`parent` 为 `null` = 顶级）。服务端与浏览器共用纯函数 `overlay/public/room-move.js`；拖拽频道行与频道设置里的「移动到…」都能用。移动整棵子树时只改 `parent` / `path`，第 3 级才写 `path`，默认两级仍与上游数据一致；`path` 不再创建后固定。
+- 权限与校验：OW / VP / MA 可移动看得见的频道；CA 只能在自己 scope 内移动、不能移 scope 本身、不能到顶层；CA2 / 会员等一律拒绝。新增错误码 `err.moveForbidden` / `err.moveCycle` / `err.moveDepth` / `err.moveScope`（沿用 `err.parentRoom` / `err.roomDuplicate` / `err.reception` / `err.roomMissing`）。移动后无权留在原频道的人移回接待频道；管理日志记 `log.moveRoom`；目标就是当前上级时返回 `unchanged:true` 且不写库 / 不写日志。
+- 对 SeAT 插件无影响：频道 id 不变，插件按 id 引用的 scope、规则、接待 / 挂机频道都不需要改。
+- 测试：新增 `room-move-model.sh`（纯函数）、`room-move.sh`（三级 API）、`room-move-2.sh`（默认两级 API）；非 SFU 现有脚本重跑。
+
 ## 2026-12-06 — `0.7.0-seat26`（合并上游 v0.7.0：规则语义改用上游，若干自造接口并入上游）
 
 - 基线从 v0.6.1 升到 v0.7.0：三方合并共解 34 处冲突；`overlay/` 现为 18 个文件（新增 `server/external-policy.mjs`，承载三个外部接管开关的「社区设置优先、环境变量兜底」判定）。

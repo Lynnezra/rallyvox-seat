@@ -2,9 +2,11 @@
 // [fork] EVE_AVATAR=1：编辑资料弹窗里，头像由 SeAT 同步的 EVE 主角色决定的账号隐藏「更换头像」按钮、把提示换成 app.profile.avatarManaged；关闭再打开恢复（其它账号 / 开关关时不受影响）
 // [fork seat23] ROOM_LEVELS=3：新建频道的「上级」下拉、CA/CA2 作用范围下拉、挂机频道列表与各频道标签改用层级工具（canHaveChildren / hiddenIn / roomLabel，完整路径）
 // 独立弹窗:资料卡与编辑资料、社区设置中心(资料与主色、准入与邀请、黑名单与管理日志)、频道新建 / 设置 / 分享、身份更换、重置密码、个人设置中心(语音与按键绑定、外观)、站长管理
-import { assignable, canAssignGroup, canEnter, canHaveChildren, canManageGroups, canSetListenFrom,canShout, hasPeekRule, hasSeeRule, hiddenIn, isGlobal, manages, modes, rank, roles, roomPath, ruleGroups, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
+import { assignable, canAssignGroup, canEnter, canHaveChildren, canManageGroups, canSeeRoom, canSetListenFrom,canShout, hasPeekRule, hasSeeRule, hiddenIn, isGlobal, manages, modes, rank, roles, roomPath, ruleGroups, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
 import { t, termFor } from '../i18n.js';
 import { gameName, setHtml } from '../overlay-view.js';
+// [fork] 频道移动：设置里的「移动到…」与拖拽共用同一个纯函数校验；浏览器端传 members: []，服务端用真实成员表兜底
+import { moveError } from '../room-move.js';
 
 export function initDialogs(ctx) {
   const {
@@ -15,6 +17,53 @@ export function initDialogs(ctx) {
 
   // [fork seat23] 完整路径标签:祖先名按顺序用「 / 」连起来再加本频道名(顶级只显示自己名)
   const roomLabel = room => room ? [...roomPath(room).map(roomName).filter(Boolean), room.name].join(' / ') : '';
+  // [fork] 频道移动：设置里的「移动到…」行 —— 资格与拖拽同一套角色 / 可见范围判断；手机没有拖拽也能用这里。
+  // 只注入这一行的少量布局样式，不覆盖上游的大 CSS 文件。
+  const roomMoveStyle = document.createElement('style');
+  roomMoveStyle.textContent = '#room-move-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}#room-move-row[hidden]{display:none}';
+  document.head.append(roomMoveStyle);
+  const canMoveRoom = room => {
+    const self = ctx.state.member;
+    if (!self || !room) return false;
+    if (isGlobal(self.role)) return canSeeRoom(self, room, ctx.state.guild, rooms());
+    // CA 只能移动其管辖范围里面的频道（不含 scope 频道本身；roomPath 不含自己）
+    return self.role === 'ca' && Boolean(self.scope) && roomPath(room).includes(self.scope);
+  };
+  const roomMoveError = (room, parentId) => moveError({
+    actor: ctx.state.member, room, parentId, rooms: rooms(), members: [], guild: ctx.state.guild,
+    levels: ctx.state.roomLevels ?? 2, receptionId: ctx.state.guild?.reception,
+  });
+  function renderRoomMove(form, room) {
+    let row = $('#room-move-row');
+    if (!row) {
+      row = document.createElement('div');
+      row.id = 'room-move-row';
+      row.innerHTML = `<label><span id="room-move-label"></span><select id="room-move-target"></select></label><button id="room-move-go" class="button" type="button"></button>`;
+      form.querySelector('.dialog-columns').after(row);
+    }
+    const allowed = canMoveRoom(room);
+    row.hidden = !allowed;
+    if (!allowed) return;
+    const current = room.parent ?? null;
+    $('#room-move-label').textContent = tr('app.room.moveTo');
+    $('#room-move-go').textContent = tr('app.room.moveHere');
+    const options = [];
+    // 移到顶层只有 OW / VP / MA（canShout）可选；其它身份由 moveError 过滤掉顶层（parentId: null）
+    if (canShout(ctx.state.member?.role)) options.push({ id: '', label: tr('app.room.moveTop') });
+    for (const candidate of rooms()) {
+      if (roomMoveError(room, candidate.id)) continue;
+      options.push({ id: candidate.id, label: roomLabel(candidate) });
+    }
+    const select = $('#room-move-target');
+    select.innerHTML = options.map(option => `<option value="${esc(option.id)}">${esc(option.label)}</option>`).join('');
+    // 当前上级预选；当前上级不在合法目标里（理论上不该发生）时退回第一项
+    select.value = options.some(option => option.id === (current ?? '')) ? (current ?? '') : (options[0]?.id ?? '');
+    $('#room-move-go').onclick = () => {
+      const parentId = select.value || null;
+      // 成功后关掉设置对话框（里面的上级下拉已过期，重新打开会按新位置重算）；失败留着让人改选
+      api('/api/room-move', { room: room.id, parent: parentId }).then(() => $('#room-dialog').close()).catch(error => notify(error.message));
+    };
+  }
   // 一句话里夹着的昵称:过长时单独截断,完整昵称放悬停提示
   const nameClip = name => `<span class="name-clip truncate" title="${esc(name)}">${esc(name)}</span>`;
 
@@ -615,6 +664,8 @@ export function initDialogs(ctx) {
     pick.hidden = !sources.length;
     pick.dataset.initial = sources.filter(item => room.listenFrom?.includes(item.id)).map(item => item.id).join();
     pick.innerHTML = `<legend>${tr('app.room.listenFrom')}</legend>${sources.map(item => `<label class="inline"><input type="checkbox" name="listen" value="${esc(item.id)}"${room.listenFrom?.includes(item.id) ? ' checked' : ''}><span class="truncate">${esc(item.name)}</span></label>`).join('')}<small>${tr('app.room.listenHint')}</small>`;
+    // [fork] 有资格移动这个频道的人，在表单下方多一行「移动到…」；没资格的人整行隐藏（index.html 不改，动态插入）
+    renderRoomMove(form, room);
     $('#room-dialog').showModal();
   }
 

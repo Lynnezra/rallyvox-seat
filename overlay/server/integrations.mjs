@@ -211,10 +211,15 @@ const botManageProtected = process.env.BOT_MANAGE_PROTECTED === '1';
 const forkStrings = {
   zh: { 'ui.botScopeAdmin': '管理管理层(OW/VP/MA)身份与密码（服务器需开启 BOT_MANAGE_PROTECTED）', 'app.bot.scope.members:admin': '管理层',
     'app.account.externalManaged': '此账号由 SeAT 管理：请到 SeAT 的「我的 RallyVox」页修改用户名和密码。',
-    'app.profile.avatarManaged': '头像由 SeAT 同步，使用你 EVE 主角色的肖像。' },
+    'app.profile.avatarManaged': '头像由 SeAT 同步，使用你 EVE 主角色的肖像。',
+    // [fork] 频道移动（FRONT）：拖拽与设置里的「移动到…」共用；{room} 由 confirm 填入频道名
+    'app.room.moveTo': '移动到…', 'app.room.moveTop': '顶层', 'app.room.moveHere': '移动',
+    'app.room.moveDropTop': '移到顶层', 'app.room.moveConfirmHidden': '移动「{room}」会改变隐藏状态，确定继续吗？' },
   en: { 'ui.botScopeAdmin': 'Manage admin (OW/VP/MA) roles and passwords (the server needs BOT_MANAGE_PROTECTED)', 'app.bot.scope.members:admin': 'Admins',
     'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
-    'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT)." },
+    'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT).",
+    'app.room.moveTo': 'Move to…', 'app.room.moveTop': 'Top level', 'app.room.moveHere': 'Move',
+    'app.room.moveDropTop': 'Move to top level', 'app.room.moveConfirmHidden': 'Moving "{room}" changes its hidden state. Continue?' },
 };
 // [fork] LISTEN_MAX 的界面文案:只有上限不是默认的 3 时才追加覆盖(默认环境下 forkStringsSnippet 的输出与现在逐字节一致)。
 // 数字写死在上游 i18n/server.js 的 err.listenLimit 与 i18n/app.js 的 app.room.listenFrom(CRLF 大文件,不整文件覆盖),这里照现有 seat13 的做法按需覆盖。
