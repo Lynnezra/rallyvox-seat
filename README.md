@@ -1,7 +1,7 @@
 # rallyvox-seat
 
 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
-RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改 / 新增的 12 个源文件、构建/部署套件和测试脚本。
+RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改 / 新增的 14 个覆盖源文件、构建/部署套件和测试脚本。
 *English: RallyVox v0.6.1 plus a small overlay patch set that makes an external system (SeAT) the single authority for membership, display names, permission groups, roles and channel visibility — with group shout, password setting from the external system, a voice-connection log (IP and client), multi-entry deployment and overlay fixes on top. Every switch defaults to off (= upstream behavior). AGPL-3.0-only.*
 
 ## 与上游 RallyVox 的不同
@@ -11,11 +11,12 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 ### 功能一览
 
 - **外部系统说了算**：成员资格、显示名、权限组、身份、频道规则都由外部系统通过 Bot API 推送；外部系统每次对账时发现 RallyVox 里被人手工改动，会改回去。
-- **失格即移出，又防令牌夺权**：Bot 可以移出 / 拉黑 OW、VP、MA；授予、激活管理层身份仍然受保护——令牌泄露最坏是被删人，夺不了权。
+- **失格即移出，又防令牌夺权**：Bot 可以移出 / 拉黑 OW、VP、MA；授予、激活管理层身份仍然受保护——令牌泄露最坏是被删人，夺不了权。**Bot 令牌只有站点站长（superAdmin）能创建 / 吊销**，OW / VP / MA 连列表都看不到。
+- **管理层由 SeAT 任命**：VP / MA / CA / CA2 按 SeAT 小队映射；OW 仍由站长在 RallyVox 里移交（也可保留一个纯手工 OW 作保底，不参与 SeAT 同步、不会被自动移出）。
 - **账号不脱离管理**：同步来的成员不能自己解绑 EVE 角色、不能自改昵称；被移出或自己退出后留下的「孤儿账号」可以清理，也可以在同一个人再次被同步时接回原账号（保留用户名、密码和语音统计）。
 - **权限组由外部系统维护**：Bot 可以批量创建、改名权限组（把 SeAT 小队镜像成同名组），不用在网页里一个个手建。
 - **频道三条独立规则**：进入、可见、看人数。过滤在服务端按人完成（真隐身），没权限的人收到的数据里根本没有这些信息。
-- **身份显示名**：把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成外部系统自己的叫法（例如 SeAT 小队名）。只改显示、不改权限，也不改前端代码。
+- **身份显示名**：把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成自己的叫法——可以直接自定义（如 `CEO / 总监 / 指挥 / FC / 管理`），也可以映射成 SeAT 小队名。只改显示、不改权限，也不改前端代码。
 - **组内喊话**：除频道、分层和全员广播外，可以对一个权限组喊话，跨频道也听得到。只有 CA 及以上能用，CA 只能喊自己所在的组；说话状态只给组内成员和管理层看，组外的人（包括 OBS 叠加页）看不到谁在对哪个组喊话。
 - **悬浮窗 / OBS 叠加页**：同步来的显示名已含角色名时只显示一次；名字再长也只显示省略号，不会撑出横向滚动条。
 - **语音进出日志**：外部系统可以增量拉取，用于考勤和归档。
@@ -40,12 +41,14 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | 入口 | 一个 `PUBLIC_ORIGIN`；语音候选地址只有一个 | 多个入口主机名；候选地址按入口改写；Bot API 仅内网 |
 | 悬浮窗 / 叠加页 | 名字后面重复接「[缩写] 角色名」，名字一长就出现横向滚动条 | 只显示一次，超长用省略号，不出滚动条 |
 | 语音日志 | Bot API 里没有 | Bot 可以增量拉取 |
-| 登录密码 | 成员自己在 RallyVox 里设；忘记只能靠邮件找回（要配 SMTP）或站长重置 | 另可由外部系统通过 Bot API 替成员设置（OW / VP / MA 除外），成员在 SeAT 页面里自助修改 |
+| 登录密码 | 成员自己在 RallyVox 里设；忘记只能靠邮件找回（要配 SMTP）或站长重置 | 另可由外部系统通过 Bot API 替成员设置；默认只开放普通成员，开启管理面后 OW / VP / MA 也可由 SeAT 代设，成员在 SeAT 页面里自助修改 |
 | 成员从哪个 IP、什么客户端进语音 | 不记录 | 可选记录（开关）；Bot 可拉取，MA 及以上的资料卡可见 |
-| 默认行为 | — | 新增开关默认关闭，与上游一致；以覆盖文件的方式叠加，可对上游新版本重放 |
+| 成员在哪个频道 | 成员列表和频道树都显示 | 右侧成员列表全部只显示在线；左侧频道树按频道「看人数 / 有谁」权限显示 |
+| Bot 令牌 | 站长 / OW / MA 都能创建 | 只有站点站长（superAdmin）能创建 / 吊销 / 查看 |
+| 默认行为 | — | 新增开关默认关闭，与上游一致；成员频道位置隐私和自定义身份显示名始终生效（没有开关）；以覆盖文件的方式叠加，可对上游新版本重放 |
 
 **没改的**：语音转发（SFU）、数据库结构（不需要迁移），前端界面除了上面提到的几处（显示名、喊话入口、悬浮窗、MA 及以上的成员资料卡里多一段连接信息）都与上游一致。
-**配套**：本仓库只含 RallyVox 这一侧。SeAT 一侧的插件（把资格、小队、规则推过来并持续对账）单独维护；任何外部系统都可以用同样的接口。
+**配套**：本仓库只含 RallyVox 这一侧。SeAT 一侧的插件（把资格、小队、规则推过来并持续对账）单独维护；任何外部系统都可以用同样的接口。版本增量见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 改了什么
 
@@ -60,11 +63,11 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `BOT_ADOPT_ORPHAN=1` | 成员被踢出社区（站长在界面里踢出 / 自己退出）后，账号和绑定的 EVE 身份还留在库里成了「孤儿」（不属于任何社区）。外部系统再同步这些角色时，上游回 **409 `err.eveBoundOther`，那个人再也进不来**（Bot 的 DELETE 只认本社区成员，清不掉孤儿）。开启后把该账号**接回本社区**（保留用户名、密码、语音统计）。只接「恰好一个」孤儿：站长账号不接；命中多个不同账号、或已有成员占着其中的角色仍 409；被拉黑的仍 403 |
 | `BOT_API_LOCAL_ONLY=1` | Bot API（`/api/v1/*`）只收内网直连：请求带 `X-Real-IP` / `X-Forwarded-For`（= 经公网反代进来）一律 **403 `err.botLocalOnly`**，且在校验令牌之前就拒绝，外面连令牌有没有效都探测不出。上游的入口反代会把 `/api/v1/` 一并转给源站，令牌一旦泄露公网上就能直接用；外部系统走内网 / VPN 直连源站（不带这两个头）不受影响。沿用上游 `/internal/tls-ask` 的「带转发头即公网」约定 |
 | `MEMBER_MAX=<n>` | 每个社区的成员数上限（不含临时访客）。上游把 500 写死在注册、邀请加入、EVE 登录、Bot 同步 6 处判断里；不设 = 500（与上游一致），正整数 = 该上限，`0`（或 `unlimited`）= 不设上限。上限也是一道保险：令牌泄露 / 同步出 bug 时账号不会无限增长。到顶后新增被拒（409 `err.memberLimit`），已有成员的更新不受影响。容量参考见下文「容量」 |
-| `POST /api/v1/role-names` | 身份显示名（`members:write`）：`{"names":{"owner":"总指挥","ca":"FC"}}` 把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成外部系统自己的叫法（如 SeAT 小队名）；只改给出的身份，空字符串 / `null` = 恢复默认名。名字最长 20 字，不能含尖括号、引号、`&`、反引号和控制字符（防止注入前端字典），生效后不能重名（含另一身份正在用的默认名）。只改显示，不改权限。`GET /api/v1/meta` 多出 `roleNames`。实现：服务端在 `/i18n.js` 末尾追加一句 `Object.assign(zh / en, …)`，不改客户端代码；没设置时与上游逐字节一致；浏览器刷新后可见。名字会出现在**公开**的 `/i18n.js` 里；按请求域名对应的社区（没有则默认社区）取名字，多社区实例不适用 |
+| `POST /api/v1/role-names` | 身份显示名（`members:write`）：`{"names":{"owner":"CEO","vp":"总监","ma":"指挥","ca":"FC","ca2":"管理"}}` 把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成自己的叫法；只改给出的身份，空字符串 / `null` = 恢复默认名（或回落到 SeAT 小队名，由外部系统决定）。名字最长 20 字，不能含尖括号、引号、`&`、反引号和控制字符（防止注入前端字典），生效后不能重名（含另一身份正在用的默认名）。只改显示，不改权限。`GET /api/v1/meta` 多出 `roleNames`。实现：服务端在 `/i18n.js` 末尾追加一句 `Object.assign(zh / en, …)`，不改客户端代码；没设置时与上游逐字节一致；浏览器刷新后可见。名字会出现在**公开**的 `/i18n.js` 里；按请求域名对应的社区（没有则默认社区）取名字，多社区实例不适用 |
 | 悬浮窗 / OBS 叠加页的名字 | 同步来的显示名已含角色名（如「军团-昵称丨角色名」）时，叠加页只显示这一个名字，不再接「/ [缩写] 角色名」——那一段是重复内容，会把一行撑得很长（`.ov-row` 是 `max-content`），浮窗里冒出横向滚动条。昵称不含角色名时仍是上游的「[缩写] 角色名 / 昵称」。另给浮窗加一小段布局补丁（单列 `minmax(0,1fr)` + 行 `border-box`）：名字再长也只会显示省略号，不会撑出横向滚动条（真浏览器对比过：上游窗口一窄就会出，补丁后不会；内容不变的行与上游外观一致）。无开关，纯前端（`overlay-view.js`），主界面不变 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
-| `POST /api/v1/members/password` | 外部系统替成员设置登录用户名 / 密码（`members:write`）：`{"memberId":…,"password":…,"username":…}`（也可用 `provider` + `externalId` 找人）。密码 8–128 位；用户名 3–20 位小写字母 / 数字 / 下划线，账号已有用户名时可不传（沿用），被别人占用回 409 `err.usernameTaken`。成员忘了密码也能设（不要旧密码、不要邮箱，外部系统已确认过身份）；设好后该成员**所有登录会话作废**（其他设备被登出，正在进行的语音连接断开）。**OW / VP / MA 一律 403 `err.botProtectedRole`**（与激活链接同一道保护：令牌泄露不能借此接管管理层账号），跨社区共用的账号、临时访客也不可；同一成员每分钟最多 5 次（429）；口令只在请求里出现、响应不回显、日志不记（只记 `log.botSetPassword`）。`GET /api/v1/members` 与 sync 返回的成员多出 `username` / `hasPassword`（不含哈希） |
-| `BOT_MANAGE_PROTECTED=1` | SeAT 全权管理 OW / VP / MA 与所有人的密码（默认关）。开关打开 **且** 令牌有 `members:admin` 时：给 OW / VP / MA 设密码（记 `log.botSetPasswordProtected` 并通知在线管理层，站长与跨社区共用账号仍 403 `err.botCrossGuild`）；`sync` / `sync-batch` 在该条显式带 `manageProtected:true` 时任命 / 撤换 VP 与 MA（`vp` 仍受每社区最多 3 位上限 `err.vpLimit`，`owner` 在 sync 里始终不变、传 `owner` 仍 400）；`POST /api/v1/guild/owner` 任命 OW。开关关着时全部与上游逐字节一致：设密码仍 403 `err.botProtectedRole`、sync 不改受保护身份（`protected:true` 照旧、`vp`/`ma` 仍 400、`manageProtected` 被忽略）、`guild/owner` 403 `err.botManageProtectedOff` |
+| `POST /api/v1/members/password` | 外部系统替成员设置登录用户名 / 密码（`members:write`）：`{"memberId":…,"password":…,"username":…}`（也可用 `provider` + `externalId` 找人）。密码 8–128 位；用户名 3–20 位小写字母 / 数字 / 下划线，账号已有用户名时可不传（沿用），被别人占用回 409 `err.usernameTaken`。成员忘了密码也能设（不要旧密码、不要邮箱，外部系统已确认过身份）；设好后该成员**所有登录会话作废**（其他设备被登出，正在进行的语音连接断开）。**OW / VP / MA 默认 403 `err.botProtectedRole`**（与激活链接同一道保护：令牌泄露不能借此接管管理层账号）；开启 `BOT_MANAGE_PROTECTED=1` 且令牌带 `members:admin` 后允许（见下一行），跨社区共用的账号、临时访客仍不可；同一成员每分钟最多 5 次（429）；口令只在请求里出现、响应不回显、日志不记（只记 `log.botSetPassword`）。`GET /api/v1/members` 与 sync 返回的成员多出 `username` / `hasPassword`（不含哈希） |
+| `BOT_MANAGE_PROTECTED=1` | SeAT 全权管理 OW / VP / MA 与所有人的密码（默认关）。开关打开 **且** 令牌有 `members:admin` 时：给 OW / VP / MA 设密码（记 `log.botSetPasswordProtected` 并通知在线管理层，站长与跨社区共用账号仍 403 `err.botCrossGuild`）；`sync` / `sync-batch` 在该条显式带 `manageProtected:true` 时任命 / 撤换 VP 与 MA（`vp` 仍受每社区最多 3 位上限 `err.vpLimit`，`owner` 在 sync 里始终不变、传 `owner` 仍 400）；`POST /api/v1/guild/owner` 任命 OW。开关关着时全部与上游逐字节一致：设密码仍 403 `err.botProtectedRole`、sync 不改受保护身份（`protected:true` 照旧、`vp`/`ma` 仍 400、`manageProtected` 被忽略）、`guild/owner` 403 `err.botManageProtectedOff`。**SeAT 侧同步 `vp`/`ma` 时会自动带 `manageProtected:true`（降级为 member 也会带），所以取消小队映射能把 VP/MA 降回成员** |
 | `EXTERNAL_PASSWORD_ONLY=1` | 绑定了外部身份（SeAT 同步来的）的账号，RallyVox 自己的改用户名 / 改密码 / 绑定或更换邮箱 / 邮箱找回密码一律拒绝（改密类 403 `err.externalManaged`；邮箱找回照常回 200、不发信，`reset-password` 400 `err.emailCodeInvalid`），让 SeAT 成为唯一入口。无外部身份的账号（站长、手工账号）不受影响；Bot 的 `POST /api/v1/members/password` 不受影响。前端「账号与安全」在 `externalManaged:true` 时隐藏输入项与保存按钮、显示说明，退出登录保留 |
 | `POST /api/v1/guild/owner` | 任命 OW（`BOT_MANAGE_PROTECTED=1` + `members:admin` + `members:write`）：`{"memberId":…}` 或 `{"provider","externalId"}`，可选 `expectedOwnerId`（乐观并发：不等于当前 OW → 409 `err.ownerChanged`）。语义与界面 `/api/guilds/transfer` 完全一致（新 OW 清 `scope`、原 OW 降为 `vp`、`ownerId` 更新；复用 rooms.mjs 的 `transferOwner`）；目标已是 OW → 200 `unchanged:true`（幂等，SeAT 定时对账会重复调用）；目标不存在 / 临时访客 → 400 `err.transferTarget`；每令牌每分钟最多 5 次（429 `err.attempts`）；记 `log.botTransferOwner` 并给新 OW 与原 OW 发通知 |
 | 令牌创建权限 | **所有 Bot 令牌只有站点站长（superAdmin）能创建、吊销**（OW / VP / MA 403 `err.botTokenOwner`）；网页里的令牌列表也只对站点站长显示。`members:admin` 权限仍只随这类令牌发放，避免 OW / VP 私自签发能删成员 / 改身份的令牌 |
@@ -95,6 +98,45 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   https://voice.example.com/api/v1/rooms/team-a/access
 ```
 
+## 身份显示名（自定义 / SeAT 小队）
+
+身份还是 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客，显示名可以换：
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"names":{"owner":"CEO","vp":"总监","ma":"指挥","ca":"FC","ca2":"管理"}}' \
+  https://voice.example.com/api/v1/role-names
+```
+
+- 只改显示，不改权限；`/api/v1/meta` 的 `roleNames` 可读回。
+- 名字最长 20 字，不能含 `< > & " ' \`` 和控制字符，不能重名；传空字符串 / `null` 恢复默认名。
+- SeAT 插件的「身份显示名」列会优先用这里的自定义名；留空时回落到所选 SeAT 小队名，再回落到默认名。插件保存后会调用这个接口，不需要在 RallyVox 里手动改。
+- 没设置时 `/i18n.js` 与上游逐字节一致；设置后名字会出现在公开的 `/i18n.js` 里（浏览器刷新后生效）。
+
+## 成员频道位置隐私
+
+- **右侧成员列表 / 资料卡**：所有人只显示「在线」/「离线」，不显示别人在哪个频道——同频道、MA、VP、OW、站长也一样。
+- **左侧语音频道树**：按频道自己的「看人数 / 有谁」规则（`peekMinRole` / `peekGroups`）显示成员；有权限的看得到谁在频道里，没权限的看不到。本人所在的频道始终保留自己。
+- 实现上，服务端仍保留成员的 `room` 供 `voice.js` 建连（否则语音会断），只给非本人加 `roomHidden: true`，前端所有成员列表 / 频道树 / 资料卡按它过滤。**这是展示层隐私，不是加密**：浏览器开发者工具里仍能看到 `room` 字段。要连底层字段也隐藏，需要改成纯 SFU 服务端路由。
+- 配置示例（只让 MA 及以上看到 `team-a` 里有谁）：
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"peekMinRole":"ma"}' \
+  https://voice.example.com/api/v1/rooms/team-a/access
+```
+
+  没设 `peekMinRole` / `peekGroups` 时默认人人可见；要严格限制就显式设门槛。规则目前只能通过 Bot API 设置，网页管理界面没有对应控件。
+
+## 管理层与 Bot 令牌
+
+- **身份**：VP / MA / CA / CA2 由 SeAT 小队映射；OW 只能由站长在 RallyVox 里移交（`POST /api/v1/guild/owner` 也可，但仍需管理面）。SeAT 的 sync 不会把任何人设成 OW。
+- **OW 保底账号**：纯手工 OW（没有 EVE 身份）不参与 SeAT 同步、不会被自动移出，也不计入「一轮移出人数」的熔断分母；密码仍由站长在 RallyVox 里重置。
+- **VP / MA 任命与降级**：SeAT 同步时带 `manageProtected:true`；取消小队映射会把 VP/MA 降回成员。VP 仍有每社区最多 3 位的上限。
+- **密码**：普通成员可在 SeAT 页面自助设置；开启 `BOT_MANAGE_PROTECTED=1` 且令牌带 `members:admin` 后，OW / VP / MA 也可由 SeAT 代设（会登出该成员所有设备）。`EXTERNAL_PASSWORD_ONLY=1` 会禁止有外部身份的账号在 RallyVox 里自改用户名 / 密码 / 邮箱。
+- **Bot 令牌**：只有站点站长（`superAdmin`）能创建、吊销、查看列表；OW / VP / MA 一律 403 `err.botTokenOwner`。令牌明文只在创建时显示一次，库里只存摘要。
+- **最小权限**：只读成员 / 日志用 `members:read` / `audit:read`；要管 VP/MA 或代设管理层密码才加 `members:admin`，并同时开 `BOT_MANAGE_PROTECTED=1`。
+
 ## 组内喊话（group:<id>）
 
 喊话目标除了频道 / 全员广播，还可以是权限组：`target` 传 `group:<组 id>`，只有当前持有该组的成员能听到，与双方所在的语音频道无关。
@@ -110,9 +152,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat12 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat19 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat12`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat19`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
@@ -121,7 +163,7 @@ EVE_BIND_LOCKED=1
 BOT_API_LOCAL_ONLY=1
 NAME_LOCKED=1
 CONNECTION_LOG=1       # 记录进入语音时的 IP 与客户端（默认关）；IP 取自入口节点的 X-Real-IP，需同时 TRUST_PROXY=1
-# BOT_MANAGE_PROTECTED=1  # SeAT 全权管理 OW / VP / MA 与密码（默认关；需令牌有 members:admin，只有站长/OW 能发这种令牌）
+# BOT_MANAGE_PROTECTED=1  # SeAT 全权管理 OW / VP / MA 与密码（默认关；需令牌有 members:admin，只有站点站长 superAdmin 能发这种令牌）
 # EXTERNAL_PASSWORD_ONLY=1  # 有外部身份的账号只能由 SeAT 改用户名/密码/邮箱（默认关）
 # MEMBER_MAX=500        # 成员数上限：不设 = 500；0 = 不限
 SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
@@ -177,6 +219,6 @@ e2e/groupshout.sh                                       # 真浏览器三人：�
 
 - 三条频道规则没有网页界面，只能由 Bot（SeAT）设置；网页里改频道权限时不会动这些字段，但把频道「取消隐藏」会被拒绝（见 `err.hiddenNeedRole`）。
 - 「可见」组（`seeGroups`）与「进入」组（`allowedGroups`）对看得见该频道的人可见（与上游对可见频道的行为一致）；「看人数」组（`peekGroups`）只给本组成员看。
-- 同步来的账号没有本地密码，首次靠一次性激活链接登录，之后可自设用户名和密码（上游行为）；外部系统也可以用 `POST /api/v1/members/password` 替成员设置（OW / VP / MA 除外）。OW / VP / MA 忘记密码只能靠邮件找回（要在站长面板里配好 SMTP 并开启「邮箱验证」）或由站长处理。
+- 同步来的账号没有本地密码，首次靠一次性激活链接登录，之后可自设用户名和密码（上游行为）；外部系统也可以用 `POST /api/v1/members/password` 替成员设置。默认只开放普通成员；开启 `BOT_MANAGE_PROTECTED=1` + `members:admin` 后 OW / VP / MA 也能由 SeAT 代设。没开管理面时，OW / VP / MA 忘记密码只能靠邮件找回（要在站长面板里配好 SMTP 并开启「邮箱验证」）或由站长处理。
 - 连接记录里的 IP 是入口节点看到的客户端地址：经 VPN / 代理 / 共享出口（网吧、宿舍、手机热点）的人会得到出口地址，同一个 IP 上出现多个账号不等于同一个人；只覆盖「进入语音」的建连，只看不进语音的人没有记录。留存很短（内存 5000 条 + 一份轮转文件），要长期保留请由外部系统拉走。
 - 前端只动了几处：可见性 / 喊话判定（`model.js`，前后端共用）、悬浮窗与叠加页的名字渲染（`overlay-view.js`）、喊话菜单里的「权限组」入口与每次请求带上的 `X-RallyVox-Client` 请求头（`app.js`）、MA 及以上的成员资料卡里的连接信息栏（`app/dialogs.js`）；其余界面以及 Windows 桌面壳等客户端的行为与上游一致。
