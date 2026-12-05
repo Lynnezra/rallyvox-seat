@@ -7,12 +7,13 @@
 //   新增令牌权限 members:admin（只有站点站长 superAdmin 能创建带它的令牌）；给 OW / VP / MA 设密码；sync / sync-batch 带 manageProtected:true 时可任命 / 撤换 VP 与 MA；
 //   新增端点 POST /api/v1/guild/owner（任命 OW，语义与界面 /api/guilds/transfer 完全一致，复用 rooms.mjs 的 transferOwner）；GET /api/v1/meta 多出 ownerId / manageProtected / tokenScopes。
 //   所有受保护操作都要求开关打开 + 令牌有 members:admin（sync 另需该条显式 manageProtected:true），并写独立审计日志、给在线管理层发通知。
+// [fork 2026-12 seat22-A] 开关 ALERT_FORWARD=1（默认关）：作战通知「外推」改由 SeAT 转发。GET /api/v1/meta 多出 alertForward；新增 GET /api/v1/alerts（ops:read）拉取勾了外推的通知。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
 import { t, zh } from '../public/i18n.js';
 import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/model.js';
-import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
+import { alertForwardEnabled, altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
 import { createTempLink, hashPassword, purgeGuildTemps, revokeTempLink, usernamePattern, validPassword } from './auth.mjs';
@@ -476,7 +477,35 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       ownerId: g.members.find(item => item.role === 'owner')?.id ?? null,
       manageProtected: botManageProtected,
       tokenScopes: token.scopes,
+      // [fork] ALERT_FORWARD 是否打开(供 SeAT 插件决定要不要拉取作战通知外推)
+      alertForward: alertForwardEnabled,
     });
+  }
+  // [fork] ALERT_FORWARD=1 时,SeAT 插件拉取「勾了外推」的作战通知转发的 QQ 群(ops:read)。
+  //   开关没开 → enabled:false 空列表;开了只返回 external:true 且 at > since 的,按 at 从旧到新最多 limit 条(默认 50,1–100)。
+  //   room 从 g.rooms 里取 {id,name,num}(找不到则 null);level 只输出 normal / urgent(与存储同口径)。
+  if (req.method === 'GET' && path === '/api/v1/alerts') {
+    need('ops:read');
+    const number = (key, fallback) => {
+      const value = Number(searchParams.get(key) ?? fallback);
+      return Number.isFinite(value) ? value : reject(400, 'err.params');
+    };
+    const since = number('since', 0);
+    const limit = number('limit', 50);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) reject(400, 'err.params');
+    if (!alertForwardEnabled) return reply(res, 200, { enabled: false, alerts: [] });
+    const alerts = [...g.alerts]
+      .filter(alert => alert.external === true && alert.at > since)
+      .sort((a, b) => a.at - b.at)
+      .slice(0, limit)
+      .map(alert => {
+        const room = g.rooms.find(item => item.id === alert.room);
+        return { id: alert.id, at: alert.at, startAt: alert.startAt, level: alert.level === 'urgent' ? 'urgent' : 'normal',
+          title: alert.title, note: alert.note || '', byName: alert.byName,
+          room: room ? { id: room.id, name: room.name, num: room.num } : null,
+          scope: { type: alert.scope.type }, targets: alert.targets.length };
+      });
+    return reply(res, 200, { enabled: true, alerts });
   }
   if (req.method === 'GET' && path === '/api/v1/members') {
     need('members:read');

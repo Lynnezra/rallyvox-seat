@@ -1,5 +1,6 @@
 // 核心:配置与存储、在线态与推送、HTTP / 安全通用工具(各领域模块只依赖本文件、sfu.mjs 与 public/model.js)
 // [fork] EVE_AVATAR=1：成员头像 = EVE 主角色的肖像（publicMember / accountView 里的 avatar 优先用 portrait.mjs 的 avatarId()，头像 URL 不含角色 id）
+// [fork] ALERT_FORWARD=1：作战通知「外推」改由 SeAT 转发。alertForward 是全局布尔,放进 sharedView / sharedFields(参考 emailVerify),alertView 剔除 external 不下发网页端
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { membershipKeys, openStore } from '../store.mjs';
@@ -167,6 +168,9 @@ export const currentSmtpInfo = () => smtpInfo(data.system.smtp);
 export const sendSystemMail = mail => sendMail(mail, data.system.smtp);
 // 注册邮箱验证:SMTP_REQUIRE_VERIFY=1 或站长开启,且须已配好 SMTP(没配时一律不要求,免得误配锁死注册)
 export const emailVerifyRequired = () => currentSmtpInfo().configured && (process.env.SMTP_REQUIRE_VERIFY === '1' || data.system.requireEmailVerify === true);
+// [fork] ALERT_FORWARD=1:作战通知「外推」改由 SeAT 转发——勾了外推的通知被记下来(见 alerts.mjs),经 GET /api/v1/alerts 拉取(见 integrations.mjs)。
+// 这是全局布尔、对所有人一样,放进 sharedView / sharedFields,避免「因观看者而异」的字段让增量串号(参考 emailVerify)
+export const alertForwardEnabled = process.env.ALERT_FORWARD === '1';
 const mergedMembers = new WeakMap();
 function mergeMember(user, membership) {
   const hit = mergedMembers.get(membership);
@@ -523,7 +527,7 @@ export function publicMember(member) {
 
 function sharedView(g) {
   const guild = guildView(g);
-  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
+  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), alertForward: alertForwardEnabled, siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
 }
 // 推送用:某社区的共享视图 + 按 id 查表(不下发),一次推送内浏览同一社区的连接共用
 export function sharedLookup(g) {
@@ -738,13 +742,13 @@ export function altGroups(g) {
 // 快照:g 是正在浏览的社区。skip:推送时数据源没变的个人列表不再计算(调用方沿用上次的指纹)
 export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const { shared, publicById, ownById } = lookup;
-  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
+  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, alertForward: shared.alertForward, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
   const user = userById(id);
   // 临时访客本人的成员视图带上绑定的频道(共享规则据此只放行这 1 个频道)
   const self = ownById.get(id)?.temp ? { ...publicById.get(id), temp: ownById.get(id).temp } : publicById.get(id);
   const personal = { account: accountView(user), guilds: skip.guilds ? undefined : guildSummaries(id), voice: voiceOf(id, g?.id), superAdmin: Boolean(user?.superAdmin), canCreateGuild: canCreateGuild(user), now: Date.now() };
   // 不是该社区成员(一个社区都没加入,或在看还没加入的社区):只给公开资料与本人账号
-  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
+  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, alertForward: shared.alertForward, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
   const visibleRooms = skip.messages || new Set(shared.rooms.filter(room => canEnter(self, room, shared.guild, shared.rooms)).map(room => room.id));
   // 防间谍:本人看不到的频道与语音位置不下发
   const privacy = privacyView(self, lookup);
@@ -776,7 +780,7 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
 
 export const sharedLists = ['members', 'rooms'];
 export const personalLists = ['messages', 'alerts', 'invites', 'bans', 'logs', 'guilds'];
-export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'siteName', 'baseDomain', 'allowGuildSlug'];
+export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', 'siteName', 'baseDomain', 'allowGuildSlug'];
 export const personalFields = ['member', 'account', 'reads', 'webhooks', 'plugins', 'botTokens', 'altUserIds', 'voice', 'superAdmin', 'canCreateGuild'];
 // 存储层不可变更新:同一对象引用的序列化结果不变,按引用缓存,300 人时 notify() 不再重复序列化
 const jsonCache = new WeakMap();
@@ -1049,7 +1053,8 @@ export function alertCounts(alert) {
 }
 export const alertFull = (alert, member) => alert.by === member.id || isGlobal(member.role);
 export function alertView(alert, self) {
-  const { targets, responses, ...rest } = alert;
+  // [fork] external 只是给 SeAT 拉取用的标记,不下发网页端(与 targets、responses 一样解构掉)
+  const { targets, responses, external, ...rest } = alert;
   return { ...rest, counts: alertCounts(alert), myResponse: responses[self.id]?.status ?? null, targeted: targets.includes(self.id), ...(alertFull(alert, self) && { targets, responses }) };
 }
 // 下发给 MA+ 的外推地址:只给主机名与末 4 位,完整地址含密钥不出服务器

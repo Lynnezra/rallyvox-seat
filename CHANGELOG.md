@@ -2,6 +2,12 @@
 
 本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
 
+## 2026-12-05 — `0.6.1-seat22`（作战通知「外推」改由 SeAT 转发，新开关 `ALERT_FORWARD=1`，默认关）
+
+- 新：开关打开后，作战通知发布时勾了「外推」的通知会被记下（通知对象多 `external: true`，不下发网页端），SeAT 插件经新的 Bot API `GET /api/v1/alerts?since=&limit=`（`ops:read`，按 `at` 从旧到新）来取，再经 seat-qq-center 的统一出口发到 QQ 群（NapCat / 官方 QQ 桥两条通道都支持，带防封节流）。`GET /api/v1/meta` 多 `alertForward`；网页端「外推」勾选框在开了转发时即使没配 webhook 也显示（`alertForward` 是全局布尔，放进共享字段，对所有观看者一致）。原有的 6 种 webhook 外推照旧，两条路可以同时存在。
+- 新 overlay 文件：`overlay/server/alerts.mjs`（只在 `publishAlert` 里多记 `external`）、`overlay/public/app/alerts.js`（只改勾选框的显示条件）。开关关闭时通知对象、`/api/state`、`/api/v1/*` 与现在逐字节一致。
+- 测试：`tests/alert-forward-off.sh`（12）、`tests/alert-forward.sh`（51）、`tests/e2e/alert-forward-ui.sh`（真浏览器：勾选框可见性与「发布 → 拉取」闭环）；补丁重新生成（17 个文件）。
+
 ## 2026-12-05 — `0.6.1-seat21`（EVE 主角色肖像当头像，新开关 `EVE_AVATAR=1`，默认关）
 
 - 新：SeAT 同步来的账号（`identities` 里有 `main:true` 的纯数字 `eve` 角色），头像 = 该账号 EVE 主角色的肖像，和 Mumble 一致。由 RallyVox 服务端向 EVE 图片服务拉取并缓存（新鲜 1 小时、拉失败用旧图最多 7 天、失败 60 秒冷却、并发 4、只拉成员自己的主角色），经同源 `/files/eve-<账号id>-<10 位 HMAC>` 提供——浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id，主角色一换 URL 就变。新文件 `overlay/server/portrait.mjs`。
