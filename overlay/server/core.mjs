@@ -5,7 +5,7 @@ import { membershipKeys, openStore } from '../store.mjs';
 import { runOnlineBackup } from './backup.mjs';
 import { sendMail, smtpInfo } from './smtp.mjs';
 import { t, termFor } from '../public/i18n.js';
-import { activeSeconds, levelOf } from '../public/model.js';
+import { activeSeconds, externalManagedBy, levelOf } from '../public/model.js';
 import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
 
 export const host = process.env.HOST || '127.0.0.1';
@@ -698,9 +698,12 @@ export function voiceOf(userId, viewGuildId) {
   }
   return view;
 }
+// [fork] EXTERNAL_PASSWORD_ONLY=1:绑定了外部身份(SeAT 同步来的)账号的「用户名 / 密码 / 邮箱」一律由外部系统管理,RallyVox 不再提供自助修改。
+// 只影响有外部身份的账号;站长(即使绑了外部身份)、手工账号不受影响(判定见 model.js 的 externalManagedBy)。这里算出的布尔随快照下发给本人,前端据此隐藏「账号与安全」的输入项
+export const externalManaged = user => externalManagedBy(process.env.EXTERNAL_PASSWORD_ONLY === '1', user);
 // 全局账号的本人视图:未登录为 null;外部身份(含小号)只给本人
 const accountView = user => user && { id: user.id, username: user.username || null, name: user.name, avatar: user.avatar ?? null, bio: user.bio || '', tags: user.tags || [], nameColor: user.nameColor || '',
-  superAdmin: Boolean(user.superAdmin), hasPassword: Boolean(user.passwordHash), identities: user.identities || [], email: user.email || null, temp: Boolean(user.temp) };
+  superAdmin: Boolean(user.superAdmin), hasPassword: Boolean(user.passwordHash), identities: user.identities || [], email: user.email || null, temp: Boolean(user.temp), externalManaged: externalManaged(user) };
 export const canCreateGuild = user => Boolean(user && (user.superAdmin || allowUserCreateGuild()));
 
 // 同设备多号:只在本社区成员范围内,把用过同一设备(账号 devices 里的 SHA-256 指纹,空值不算)的成员并成连通分量,每组至少 2 人;

@@ -56,6 +56,27 @@ function roomGroups(g, actor, user, value, before = []) {
 }
 const groupNames = (g, ids) => ids.map(id => g.settings.groups.find(group => group.id === id).name).join('、');
 
+// [fork] 把「转让频道所有者」抽成共用函数:界面路由 /api/guilds/transfer 与 Bot 端点 POST /api/v1/guild/owner 共用同一套语义,不复制粘贴。
+// 语义:新 OW 清掉管辖频道;原 OW(若有)降为总管理(vp,不受 VP 人数上限约束);settings.ownerId 更新;
+// 原 OW 若正在该社区语音里,收回说话态并按其新身份核对能否留在当前频道;写日志;给新 OW 与原 OW 发通知。
+// 调用方负责权限与幂等判断(目标已是 OW、expectedOwnerId 并发校验等)。actor 为 { id, name };actionCode 用于区分界面(log.transferOwner)与 Bot(log.botTransferOwner)
+export function transferOwner(target, subject, actor, actionCode = 'log.transferOwner') {
+  const previous = target.members.filter(item => item.role === 'owner');
+  const members = target.members.map(item => item.id === subject.id ? { ...item, role: 'owner', scope: undefined } : item.role === 'owner' ? { ...item, role: 'vp', scope: undefined } : item);
+  persistGuild(target, withLog({ ...target, settings: { ...target.settings, ownerId: subject.id }, members }, actor, actionCode, subject));
+  // 原所有者若正在该社区语音里:收回说话态,随后按新身份核对能否留在当前频道
+  for (const item of previous) {
+    const active = presence.get(item.id);
+    if (active?.guildId === target.id) active.talking = null;
+  }
+  evictUnwelcome(target, previous.map(item => item.id));
+  const name = guildView(target).name;
+  tell(subject.id, 'notice', notice('notice.becameOwner', { guild: name, name: actor.name }));
+  for (const item of previous) if (item.id !== actor.id) tell(item.id, 'notice', notice('notice.ownerTransferred', { guild: name, to: subject.name }));
+  notify();
+  return { ownerId: subject.id, previous };
+}
+
 export const routes = {
   '/api/profile': ({ input, actor, g }) => {
     // 昵称是全局账号字段:全服唯一;名称黑名单只看本人所在的社区
@@ -708,20 +729,8 @@ export const routes = {
     // 临时访客到期即被删除,不能接手社区
     if (!subject || subject.temp) reject(400, 'err.transferTarget');
     if (subject.role === 'owner') reject(400, 'err.alreadyOwner');
-    const previous = target.members.filter(item => item.role === 'owner');
-    const members = target.members.map(item => item.id === subject.id ? { ...item, role: 'owner', scope: undefined } : item.role === 'owner' ? { ...item, role: 'vp', scope: undefined } : item);
-    persistGuild(target, withLog({ ...target, settings: { ...target.settings, ownerId: subject.id }, members }, { id: user.id, name: user.name }, 'log.transferOwner', subject));
-    // 原所有者若正在该社区语音里:收回说话态,随后按新身份核对能否留在当前频道
-    for (const item of previous) {
-      const active = presence.get(item.id);
-      if (active?.guildId === target.id) active.talking = null;
-    }
-    evictUnwelcome(target, previous.map(item => item.id));
-    const name = guildView(target).name;
-    tell(subject.id, 'notice', notice('notice.becameOwner', { guild: name, name: user.name }));
-    for (const item of previous) if (item.id !== user.id) tell(item.id, 'notice', notice('notice.ownerTransferred', { guild: name, to: subject.name }));
-    notify();
-    return reply(res, 200, { ok: true, guildId: target.id, ownerId: subject.id, ownerName: subject.name });
+    const { ownerId } = transferOwner(target, subject, { id: user.id, name: user.name }, 'log.transferOwner');
+    return reply(res, 200, { ok: true, guildId: target.id, ownerId, ownerName: subject.name });
   },
   // ===== 站长管理面板:只认全局账号的 superAdmin,不要求是请求社区的成员 =====
   '/api/admin/system': ({ res, input, user }) => {

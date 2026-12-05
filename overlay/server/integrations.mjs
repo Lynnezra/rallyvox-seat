@@ -3,15 +3,20 @@
 //   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / BOT_API_LOCAL_ONLY（默认全部关闭 = 与上游行为一致）；
 //   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）、POST /api/v1/role-names（身份显示名）；开关 MEMBER_MAX（成员数上限，默认 500）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups；
 //   再新增 POST /api/v1/members/password（外部系统替成员设登录用户名 / 密码，OW / VP / MA 不可）与 GET /api/v1/connections（进入语音时的 IP 与客户端，需 CONNECTION_LOG=1 与 audit:read）；成员列表多出 username / hasPassword / connection。
+// [fork 2026-12 seat13-A] 开关 BOT_MANAGE_PROTECTED=1（默认关）：SeAT 全权管理 OW / VP / MA 与所有人的密码。
+//   新增令牌权限 members:admin（只有站长或 OW 能创建带它的令牌）；给 OW / VP / MA 设密码；sync / sync-batch 带 manageProtected:true 时可任命 / 撤换 VP 与 MA；
+//   新增端点 POST /api/v1/guild/owner（任命 OW，语义与界面 /api/guilds/transfer 完全一致，复用 rooms.mjs 的 transferOwner）；GET /api/v1/meta 多出 ownerId / manageProtected / tokenScopes。
+//   所有受保护操作都要求开关打开 + 令牌有 members:admin（sync 另需该条显式 manageProtected:true），并写独立审计日志、给在线管理层发通知。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
 import { t, zh } from '../public/i18n.js';
 import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/model.js';
-import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
+import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
 import { createTempLink, hashPassword, purgeGuildTemps, revokeTempLink, usernamePattern, validPassword } from './auth.mjs';
+import { transferOwner } from './rooms.mjs';
 import { connectionLogEnabled, lastConnection, listConnections } from './connections.mjs';
 
 // ===== EVE 集成(每个社区各自配置):角色归属刷新、规则同步、退团处置 =====
@@ -19,6 +24,8 @@ const eveStates = new Map();
 const eveSyncAttempts = registerLimiter(new Map(), 60_000);
 // [fork] 外部系统替成员设密码：同一成员每分钟最多 5 次
 const botPasswordSets = registerLimiter(new Map(), 60_000);
+// [fork] 外部系统任命 OW：同一令牌每分钟最多 5 次（与同类写接口一致）
+const botOwnerTransfers = registerLimiter(new Map(), 60_000);
 const eveSystem = { id: null, name: 'EVE Online' };
 // 昵称全服唯一:重名时加 #2…#9 后缀;都被占用则返回 null
 // members:批量同步时同批里刚建 / 改名、还没写库的成员也算占用
@@ -183,11 +190,14 @@ setInterval(() => {
 }, Number(process.env.EVE_SYNC_MS) || 3_600_000).unref();
 
 // ===== 外部管理 Bot API(/api/v1/*):Bearer 令牌鉴权,供 Alliance Auth、SeAT、Neucore 等外部系统调用 =====
-const botScopes = ['members:read', 'members:write', 'alerts:write', 'ops:read', 'audit:read'];
+const botScopes = ['members:read', 'members:write', 'alerts:write', 'ops:read', 'audit:read', 'members:admin'];
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 // Bot 只能授予这些身份;OW / VP / MA 既不能授予,也不能被 Bot 降级或移出
 const botRoles = ['ca', 'ca2', 'member', 'vip', 'guest'];
 const botProtected = role => ['owner', 'vp', 'ma'].includes(role);
+// [fork] BOT_MANAGE_PROTECTED=1:SeAT 全权管理 OW / VP / MA 与所有人的密码(默认关 = 与上游逐字节一致)。
+// 受保护操作(给 OW/VP/MA 设密码、sync 改 vp/ma、POST /api/v1/guild/owner)都要求此开关打开且令牌有 members:admin;sync 另需该条显式 manageProtected:true
+const botManageProtected = process.env.BOT_MANAGE_PROTECTED === '1';
 // [fork] BOT_REMOVE_PROTECTED=1:外部系统(SeAT)可以移出 / 拉黑 OW、VP、MA。激活、授予身份、sync 改角色仍受保护,令牌泄露也夺不了权,最坏是被删人
 const botRemoveProtected = process.env.BOT_REMOVE_PROTECTED === '1';
 // [fork] BOT_DELETE_ORPHAN=1:被外部系统移出后不再属于任何社区的账号一并删除(站长除外),释放用户名与外部身份,之后可被重新同步
@@ -210,6 +220,16 @@ const botLocalOnly = process.env.BOT_API_LOCAL_ONLY === '1';
 // 名字会注入前端字典(前端可能用 innerHTML 渲染字典字符串),所以拒绝 < > & " ' ` 与控制字符:令牌泄露也做不成存储型 XSS
 const roleLabelKeys = { owner: ['role.owner', 'role.owner.short'], vp: ['role.vp', 'role.vp.short'], ma: ['role.ma', 'role.ma.short'], ca: ['role.ca', 'role.ca.short'], ca2: ['role.ca2', 'role.ca2.short'],
   member: ['role.member'], vip: ['role.vip'], guest: ['role.guest'] };
+// [fork] seat13 的几条界面文案(令牌权限勾选框的标签、「此账号由 SeAT 管理」的说明)。不整文件覆盖上游的 i18n/app.js、i18n/html.js(那两个文件很大、每个上游版本都会改,
+// 覆盖了就会让追上游很痛苦),而是和身份显示名一样,由服务端在 /i18n.js 末尾追加 Object.assign(zh / en, …)。静态文案,所有人一样
+const forkStrings = {
+  zh: { 'ui.botScopeAdmin': '管理管理层(OW/VP/MA)身份与密码（服务器需开启 BOT_MANAGE_PROTECTED）', 'app.bot.scope.members:admin': '管理层',
+    'app.account.externalManaged': '此账号由 SeAT 管理：请到 SeAT 的「我的 RallyVox」页修改用户名和密码。' },
+  en: { 'ui.botScopeAdmin': 'Manage admin (OW/VP/MA) roles and passwords (the server needs BOT_MANAGE_PROTECTED)', 'app.bot.scope.members:admin': 'Admins',
+    'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.' },
+};
+const forkStringsSnippet = `\n// [fork] seat13 的界面文案\n{ Object.assign(zh, ${JSON.stringify(forkStrings.zh)}); Object.assign(en, ${JSON.stringify(forkStrings.en)}); }\n`;
+export const i18nSnippet = roleNames => roleLabelsSnippet(roleNames) + forkStringsSnippet;
 export function roleLabelsSnippet(roleNames) {
   const labels = {};
   for (const [role, keys] of Object.entries(roleLabelKeys)) {
@@ -310,12 +330,19 @@ function botIdentities(value) {
 
 // 单条成员同步的校验与计算(sync 与 sync-batch 共用):在工作副本 members 上算出结果,不写库、不推送;不合法直接 reject。
 // 批量时逐条调用,后一条看得到前一条刚建 / 改的成员(同批重名、重复外部身份不会撞库)
-function syncMember(g, members, input) {
+// hasAdmin = 开关 BOT_MANAGE_PROTECTED 开且令牌有 members:admin;只有它和本条 manageProtected:true 同时成立时,才允许动 vp / ma
+function syncMember(g, members, input, hasAdmin = false) {
   const find = (provider, id) => members.find(member => member.identities?.some(item => item.provider === provider && item.id === id));
   if (!input || typeof input !== 'object' || Array.isArray(input)) reject(400, 'err.params');
   const provider = /^[a-z0-9_-]{2,20}$/.test(input.provider || '') ? input.provider : reject(400, 'err.params');
   const externalId = text(String(input.externalId ?? ''), 64) || reject(400, 'err.params');
-  if (!botRoles.includes(input.role)) reject(400, 'err.params');
+  // [fork] 三重门槛(开关开 + 令牌有 members:admin + 本条显式 manageProtected:true)才放开 vp / ma;owner 仍不允许(OW 只能走 /api/v1/guild/owner)。
+  // 开关开着但令牌没 members:admin 却带了 manageProtected:true → 该条 403 err.botScope;开关关着时 manageProtected 被忽略,行为与现在一致
+  const manage = input.manageProtected === true;
+  if (manage && botManageProtected && !hasAdmin) reject(403, 'err.botScope');
+  const roleAllowed = botManageProtected && hasAdmin && manage;
+  const allowedRoles = roleAllowed ? [...botRoles, 'vp', 'ma'] : botRoles;
+  if (!allowedRoles.includes(input.role)) reject(400, 'err.params');
   let scope;
   if (roles[input.role].scoped) {
     const room = g.rooms.find(item => item.id === input.scope);
@@ -349,6 +376,8 @@ function syncMember(g, members, input) {
   const owners = new Set([find(provider, externalId), ...(given || []).map(item => find(item.provider, item.id))].filter(Boolean));
   if (owners.size > 1) reject(409, 'err.eveBoundOther');
   const [existing] = owners;
+  // [fork] vp 与界面同一上限(每社区最多 3 位);批量按顺序处理,这里的工作副本 members 已含前面各条的结果
+  if (input.role === 'vp' && roleAllowed && existing?.role !== 'owner' && members.filter(item => item.role === 'vp' && item.id !== existing?.id).length >= 3) reject(409, 'err.vpLimit');
   const nick = text(input.name, 128);
   // 防回流(先于外部身份占用检查,被拉黑的角色一律回 403):已拉黑的账号、昵称或外部身份(含预拉黑的角色)不能被定时同步再拉回社区
   const identities = given || existing?.identities || [{ provider, id: externalId }];
@@ -362,11 +391,13 @@ function syncMember(g, members, input) {
     const name = uniqueName(baseName, undefined, members) || `${[...baseName].slice(0, 123).join('')}#${randomBytes(2).toString('hex')}`;
     const fresh = { id: randomUUID(), username: null, name, role: input.role, ...(scope && { scope }), ...(groups?.length && { groups }), joinedAt: Date.now(), sessions: [],
       identities: given || [{ provider, id: externalId, name: text(input.name, 37) || externalId, main: true, syncedAt: Date.now() }] };
-    return { member: fresh, created: true, changed: true, members: [...members, fresh] };
+    // [fork] 三重门槛放开时直接建成 vp / ma:同样记 log.botRoleProtected 并通知在线管理层(没有「旧身份」,日志里旧身份写 —)
+    return { member: fresh, created: true, changed: true, protectedChange: roleAllowed && ['vp', 'ma'].includes(fresh.role), members: [...members, fresh] };
   }
   // OW / VP / MA 受保护:保留原身份与管辖频道,只刷新昵称与身份列表。
   // 权限组以外部系统为准(单一事实来源):显式传了 groups 时受保护身份也照常刷新,免得高管退出 SIG 后语音标签忘了撤
-  const guarded = botProtected(existing.role);
+  // [fork] 三重门槛满足时,已存在的 vp / ma 不再走 guarded(按传入 role 更新,vp / ma 无管辖频道 scope 置空);现任 OW 始终保持 owner
+  const guarded = existing.role === 'owner' || (botProtected(existing.role) && !roleAllowed);
   let next = guarded ? { ...existing } : { ...existing, role: input.role, scope };
   if (groups) next.groups = groups.length ? groups : undefined;
   // 还加入了别的社区(或是站长)的账号:只改本社区的身份,不动全局的昵称与外部身份
@@ -376,11 +407,13 @@ function syncMember(g, members, input) {
   const roleChanged = next.role !== existing.role || next.scope !== existing.scope;
   const removed = (existing.groups || []).filter(id => !next.groups?.includes(id));
   const groupsChanged = removed.length > 0 || (next.groups || []).some(id => !existing.groups?.includes(id));
+  // [fork] 身份发生升降且涉及受保护身份(升到 vp/ma,或从 vp/ma 降下来)时,写 log.botRoleProtected 而不是普通 log.botSync
+  const protectedChange = roleChanged && !guarded && (['vp', 'ma'].includes(existing.role) || ['vp', 'ma'].includes(next.role));
   // 比较外部身份时忽略 syncedAt(每次同步都是新时间戳),否则带 identities 的定时同步每轮都被判为有变化、整批写库与推送
   const idsKey = list => JSON.stringify(list?.map(({ syncedAt, ...item }) => item));
   const changed = adopted || roleChanged || groupsChanged || next.name !== existing.name || idsKey(next.identities) !== idsKey(existing.identities);
   if (!changed) next = existing;
-  return { member: next, existing, created: adopted, guarded, shared, roleChanged, groupsChanged, removed, changed, members: changed ? members.map(item => (item.id === existing.id ? next : item)) : members };
+  return { member: next, existing, created: adopted, guarded, shared, roleChanged, groupsChanged, removed, protectedChange, changed, members: changed ? members.map(item => (item.id === existing.id ? next : item)) : members };
 }
 // 同步写库之后的善后(只管本社区的语音):降为游客按游客处理;身份变了或被撤了组,收回说话态;已无权留在当前频道的移回接待频道
 function afterSync(g, results) {
@@ -394,6 +427,23 @@ function afterSync(g, results) {
   }
   if (evict.length) evictUnwelcome(g, evict);
 }
+
+// [fork] 给本社区所有在线的 owner / vp / ma 发系统通知(SeAT 做完受保护操作后让现任管理层知情;不含口令)。
+// 通知经 SSE 的 notice 事件送达;离线成员下次上线也不补发(审计靠管理日志)
+function tellManagement(g, code, params) {
+  for (const member of g.members) {
+    if (!['owner', 'vp', 'ma'].includes(member.role)) continue;
+    if (streams.has(member.id)) tell(member.id, 'notice', notice(code, params));
+  }
+}
+// [fork] 受保护身份变更的日志细节(旧 → 新);新建成员没有旧身份,写 —
+const roleChangeDetail = (g, result) => [{ code: 'log.roleChange', params: { from: result.existing ? botRoleName(g, result.existing.role, result.existing.scope) : '—', to: botRoleName(g, result.member.role, result.member.scope) } }];
+// [fork] 受保护身份变更日志的旧 / 新身份描述:scoped 身份(CA/CA2)带管辖频道,其余用身份名(前端按语言渲染)
+const botRoleName = (g, role, scope) => {
+  const scoped = roles[role].scoped && g.rooms.find(item => item.id === scope);
+  const name = { code: roles[role].name };
+  return scoped ? { code: 'log.scopedRole', params: { role: name, room: scoped.name } } : name;
+};
 
 async function botRoute(req, res, path, searchParams, { token, g }) {
   const need = scope => token.scopes.includes(scope) || reject(403, 'err.botScope');
@@ -420,6 +470,10 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       groups: (g.settings.groups || []).map(({ id, name }) => ({ id, name })),
       roles: botRoles.map(id => ({ id, name: t('zh-CN', roles[id].name), nameEn: t('en', roles[id].name) })),
       roleNames: g.settings.roleNames || {},
+      // [fork] 供 SeAT 判断:当前 OW 成员 id(没有则 null)、BOT_MANAGE_PROTECTED 开关状态、本次请求令牌自己的权限数组
+      ownerId: g.members.find(item => item.role === 'owner')?.id ?? null,
+      manageProtected: botManageProtected,
+      tokenScopes: token.scopes,
     });
   }
   if (req.method === 'GET' && path === '/api/v1/members') {
@@ -579,10 +633,19 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
   switch (path) {
     case '/api/v1/members/sync': {
       need('members:write');
-      const result = syncMember(g, g.members, input);
-      if (result.changed) persistGuild(g, result.created || result.roleChanged ? withLog({ ...g, members: result.members }, actor, 'log.botSync', result.member) : { ...g, members: result.members });
+      const result = syncMember(g, g.members, input, token.scopes.includes('members:admin'));
+      if (result.changed) {
+        // [fork] 涉及受保护身份的升降写 log.botRoleProtected(带旧 / 新身份),其余照旧 log.botSync
+        const code = result.protectedChange ? 'log.botRoleProtected' : 'log.botSync';
+        const detail = result.protectedChange ? roleChangeDetail(g, result) : '';
+        persistGuild(g, result.created || result.roleChanged ? withLog({ ...g, members: result.members }, actor, code, result.member, detail) : { ...g, members: result.members });
+      }
       afterSync(g, [result]);
-      if (result.changed) notify();
+      if (result.changed) {
+        // [fork] 涉及受保护身份的升降通知在线的 owner / vp / ma（按写库后的最新身份判断）
+        if (result.protectedChange) tellManagement(guildData(g.id), 'notice.botRoleProtected', { name: result.member.name, role: { code: roles[result.member.role].name } });
+        notify();
+      }
       if (result.created) return reply(res, 201, { member: botMember(result.member), created: true });
       return reply(res, 200, { member: botMember(result.member), created: false, protected: result.guarded, ...(result.shared && { sharedAccount: true }) });
     }
@@ -594,7 +657,7 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       const done = [];
       const results = input.members.map((item, index) => {
         try {
-          const result = syncMember(g, members, item);
+          const result = syncMember(g, members, item, token.scopes.includes('members:admin'));
           members = result.members;
           done.push(result);
           return { index, ok: true, created: result.created, protected: Boolean(result.guarded), ...(result.shared && { sharedAccount: true }), member: result.member };
@@ -607,9 +670,21 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       const latest = new Map(members.map(member => [member.id, member]));
       const created = done.filter(result => result.created).length;
       const roleChanges = new Set(done.filter(result => result.roleChanged).map(result => result.member.id)).size;
-      if (members !== g.members) persistGuild(g, created || roleChanges ? withLog({ ...g, members }, actor, 'log.botSyncBatch', null, '', { created, updated: roleChanges }) : { ...g, members });
+      if (members !== g.members) {
+        let next = { ...g, members };
+        // [fork] 涉及受保护身份的升降逐条写 log.botRoleProtected(带旧 / 新身份),其余仍只记 1 条汇总日志
+        for (const result of done.filter(item => item.protectedChange)) {
+          next = withLog(next, actor, 'log.botRoleProtected', result.member, roleChangeDetail(g, result));
+        }
+        next = created || roleChanges ? withLog(next, actor, 'log.botSyncBatch', null, '', { created, updated: roleChanges }) : next;
+        persistGuild(g, next);
+      }
       afterSync(g, done);
-      if (members !== g.members) notify();
+      if (members !== g.members) {
+        // [fork] 涉及受保护身份的升降通知在线的 owner / vp / ma（按写库后的最新身份判断）
+        for (const result of done.filter(item => item.protectedChange)) tellManagement(guildData(g.id), 'notice.botRoleProtected', { name: result.member.name, role: { code: roles[result.member.role].name } });
+        notify();
+      }
       const ok = results.filter(item => item.ok);
       const summary = { total: results.length, created, updated: ok.filter((item, i) => !item.created && done[i].changed).length, unchanged: ok.filter((item, i) => !done[i].changed).length, failed: results.length - ok.length };
       return reply(res, 200, { results: results.map(item => (item.ok ? { ...item, member: botMember(latest.get(item.member.id)) } : item)), summary });
@@ -724,12 +799,17 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     }
     // [fork] 外部系统（SeAT）替成员设置登录用户名 / 密码：外部系统已经确认了「你是你」，成员忘了密码时不用旧密码、不用邮箱就能设新的。
     // 与 activate 同一道保护：OW / VP / MA 不可（令牌泄露最坏是被删人，夺不了管理层账号）；跨社区共用的账号、临时访客也不可。
-    // 用户名：账号还没有用户名时必填，已有时可不传（沿用）。设置成功后清空该账号全部登录会话（其他设备被登出）。口令只在本次请求里出现，不写日志。
+    // [fork] BOT_MANAGE_PROTECTED=1 且令牌有 members:admin 时，允许给 OW / VP / MA 设密码（受保护账号写 log.botSetPasswordProtected 并通知在线管理层）；
+    // 开关关着仍回 403 err.botProtectedRole。用户名：账号还没有用户名时必填，已有时可不传（沿用）。设置成功后清空该账号全部登录会话（其他设备被登出）。口令只在本次请求里出现，不写日志。
     case '/api/v1/members/password': {
       need('members:write');
       const subject = input.memberId !== undefined ? g.members.find(item => item.id === input.memberId) : find(input.provider, text(String(input.externalId ?? ''), 64));
       if (!subject || subject.temp) reject(404, 'err.memberMissing');
-      if (botProtected(subject.role)) reject(403, 'err.botProtectedRole');
+      const hasAdmin = token.scopes.includes('members:admin');
+      if (botProtected(subject.role)) {
+        if (!botManageProtected) reject(403, 'err.botProtectedRole');
+        need('members:admin');
+      }
       if (sharedAccount(subject)) reject(403, 'err.botCrossGuild');
       const password = validPassword(input.password);
       if (input.username !== undefined && typeof input.username !== 'string') reject(400, 'err.params');
@@ -738,14 +818,16 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       if (data.users.some(item => item.username === username && item.id !== subject.id)) reject(409, 'err.usernameTaken');
       limitMember(botPasswordSets, subject.id, 60_000, 5, 'err.attempts');
       const passwordHash = await hashPassword(password);
-      // 派生期间对方可能已被移出、被提拔成管理层或改了密码：以最新数据为准
+      // 派生期间对方可能已被移出、被提拔成管理层或改了密码：以最新数据为准。
+      // 管理层账号只有在开关开且令牌有 members:admin 时才允许继续（否则回 409，与原来一致）
       const fresh = guildData(g.id);
       const current = fresh?.members.find(item => item.id === subject.id);
-      if (!current || botProtected(current.role) || sharedAccount(current) || current.passwordHash !== subject.passwordHash) reject(409, 'err.resetPassword');
+      if (!current || (botProtected(current.role) && !(botManageProtected && hasAdmin)) || sharedAccount(current) || current.passwordHash !== subject.passwordHash) reject(409, 'err.resetPassword');
       const next = { ...userById(current.id), username, passwordHash, sessions: [] };
-      persistGuild(fresh, withLog(fresh, actor, 'log.botSetPassword', current), () => {});
+      persistGuild(fresh, withLog(fresh, actor, botProtected(current.role) ? 'log.botSetPasswordProtected' : 'log.botSetPassword', current), () => {});
       persist({ ...data, users: data.users.map(item => (item.id === next.id ? next : item)) });
       closeRevokedStreams(next);
+      if (botProtected(current.role)) tellManagement(fresh, 'notice.botPasswordProtected', { name: current.name });
       notify();
       return reply(res, 200, { ok: true, username });
     }
@@ -765,6 +847,23 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       need('alerts:write');
       const alert = publishAlert(g, actor, { ...input, scope: input.scope ?? { type: 'all' } }, true, base);
       return reply(res, 201, { alert: alert.id });
+    }
+    // [fork] POST /api/v1/guild/owner：SeAT 全权任命 OW。权限：BOT_MANAGE_PROTECTED=1 + members:admin + members:write。
+    // 语义与界面 /api/guilds/transfer 完全一致（复用 rooms.mjs 的 transferOwner）；目标已是 OW 幂等返回 unchanged:true（SeAT 会定时对账重复调用）。
+    // 请求体 { memberId } 或 { provider, externalId }，可选 expectedOwnerId（乐观并发：不等于当前 OW 成员 id → 409 err.ownerChanged）。每令牌每分钟最多 5 次。
+    case '/api/v1/guild/owner': {
+      need('members:write');
+      if (!botManageProtected) reject(403, 'err.botManageProtectedOff');
+      need('members:admin');
+      const subject = input.memberId !== undefined ? g.members.find(item => item.id === input.memberId) : find(input.provider, text(String(input.externalId ?? ''), 64));
+      if (!subject || subject.temp) reject(400, 'err.transferTarget');
+      const currentOwnerId = g.members.find(item => item.role === 'owner')?.id ?? null;
+      if (input.expectedOwnerId !== undefined && input.expectedOwnerId !== currentOwnerId) reject(409, 'err.ownerChanged');
+      if (subject.role === 'owner') return reply(res, 200, { ok: true, unchanged: true, ownerId: subject.id });
+      limitMember(botOwnerTransfers, token.id, 60_000, 5, 'err.attempts');
+      const { ownerId } = transferOwner(g, subject, actor, 'log.botTransferOwner');
+      tellManagement(guildData(g.id), 'notice.botRoleProtected', { name: subject.name, role: { code: roles.owner.name } });
+      return reply(res, 200, { ok: true, ownerId });
     }
     default:
       reject(404, 'err.notFound');
@@ -871,7 +970,7 @@ export const early = {
 };
 
 export const routes = {
-  '/api/bot-tokens': ({ res, input, actor, g }) => {
+  '/api/bot-tokens': ({ res, input, actor, user, g }) => {
     // 外部接口令牌:MA 及以上创建 / 吊销;明文只在创建时返回一次,库里只存摘要
     if (!isGlobal(actor.role)) reject(403, 'err.manageGuild', termParams(g.settings));
     const list = g.settings.botTokens || [];
@@ -886,6 +985,8 @@ export const routes = {
     const name = text(input.name, 32);
     const scopes = Array.isArray(input.scopes) ? [...new Set(input.scopes)] : [];
     if (!name || !scopes.length || scopes.some(scope => !botScopes.includes(scope))) reject(400, 'err.params');
+    // [fork] 带 members:admin 的令牌只有站长或 OW 能创建(VP 不行,403):防止 VP 私自签发能管理 OW / VP / MA 与密码的令牌
+    if (scopes.includes('members:admin') && !user.superAdmin && actor.role !== 'owner') reject(403, 'err.botScopeOwner', termParams(g.settings));
     if (list.length >= 10) reject(409, 'err.botTokenLimit');
     const token = `rvx_bot_${randomBytes(32).toString('base64url')}`;
     const { hash, ...entry } = { id: randomUUID(), name, prefix: token.slice(0, 12), hash: digest(token), scopes, by: actor.name, createdAt: Date.now(), lastUsedAt: null };

@@ -320,6 +320,16 @@ export const zh = {
   'log.standaloneOff': '关闭独立门户模式',
   'notice.becameOwner': '{name} 已将「{guild}」的频道所有者转让给你。',
   'notice.ownerTransferred': '「{guild}」的频道所有者已转让给 {to},你的身份已变为总管理。',
+  // seat13-A:SeAT 全权管理 OW / VP / MA 与密码(BOT_MANAGE_PROTECTED=1)
+  'err.botManageProtectedOff': '未开启外部系统管理管理层(OW / VP / MA)的开关。',
+  'err.botScopeOwner': '只有站长或频道所有者能创建带「管理层」权限的令牌。',
+  'err.ownerChanged': '频道所有者已变更,请重新对账后再试。',
+  'err.externalManaged': '此账号由外部系统管理，请到外部系统修改。',
+  'log.botSetPasswordProtected': '外部接口设置管理层账号登录密码',
+  'log.botRoleProtected': '外部接口调整管理层身份',
+  'log.botTransferOwner': '外部接口转让频道所有者给',
+  'notice.botPasswordProtected': 'SeAT 重置了 {name} 的登录密码。',
+  'notice.botRoleProtected': 'SeAT 刚刚把 {name} 设为 {role}。',
 };
 
 export const en = {
@@ -642,4 +652,14 @@ export const en = {
   'log.standaloneOff': 'disabled standalone portal mode',
   'notice.becameOwner': '{name} transferred ownership of {guild} to you.',
   'notice.ownerTransferred': 'Ownership of {guild} has been transferred to {to}. Your role is now Head Admin.',
+  // seat13-A: SeAT manages OW / VP / MA and passwords (BOT_MANAGE_PROTECTED=1)
+  'err.botManageProtectedOff': 'The external admin-management switch (OW / VP / MA) is not enabled.',
+  'err.botScopeOwner': 'Only the site admin or channel owner can create a token with the admin scope.',
+  'err.ownerChanged': 'The channel owner has changed. Reconcile and try again.',
+  'err.externalManaged': 'This account is managed by an external system. Change it there instead.',
+  'log.botSetPasswordProtected': 'API set the sign-in password of a protected account:',
+  'log.botRoleProtected': 'API changed a protected role of:',
+  'log.botTransferOwner': 'API transferred channel ownership to:',
+  'notice.botPasswordProtected': 'SeAT reset the sign-in password of {name}.',
+  'notice.botRoleProtected': 'SeAT just set {name} to {role}.',
 };

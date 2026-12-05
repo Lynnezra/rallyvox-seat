@@ -1,0 +1,916 @@
+<!doctype html>
+<!-- [fork] 在上游 v0.6.1 基础上新增一个令牌权限勾选框 members:admin（AGPL-3.0 §5 修改声明） -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0284c7">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="RallyVox">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <title data-i18n="product.name"></title>
+  <script>
+    // 首屏前应用主题,避免闪烁
+    document.documentElement.dataset.theme = localStorage.getItem('echo-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    const accent = localStorage.getItem('echo-accent') || localStorage.getItem('echo-guild-accent');
+    if (accent) document.documentElement.style.setProperty('--accent', accent);
+  </script>
+  <link rel="stylesheet" href="/styles.css">
+  <!-- 手机专属界面(≤680px):只在窄屏生效,桌面端不加载这份规则 -->
+  <link rel="stylesheet" href="/mobile.css" media="(max-width: 680px)">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <!-- SVG 图标库 -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-reply" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></g></symbol>
+    <symbol id="i-smile-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11v1a10 10 0 1 1-9-10" /><path d="M8 14s1.5 2 4 2 4-2 4-2" /><line x1="9" x2="9.01" y1="9" y2="9" /><line x1="15" x2="15.01" y1="9" y2="9" /><path d="M16 5h6" /><path d="M19 2v6" /></g></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></g></symbol>
+    <symbol id="i-siren" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18v-6a5 5 0 1 1 10 0v6" /><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z" /><path d="M21 12h1" /><path d="M18.5 4.5 18 5" /><path d="M2 12h1" /><path d="M12 2v1" /><path d="m4.929 4.929.707.707" /><path d="M12 12v6" /></g></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /></g></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2" /></g></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z" /> <path d="M16 9a5 5 0 0 1 0 6" /> <path d="M19.364 18.364a9 9 0 0 0 0-12.728" /></g></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19v3" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <rect x="9" y="2" width="6" height="13" rx="3" /></g></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19v3" /> <path d="M15 9.34V5a3 3 0 0 0-5.68-1.33" /> <path d="M16.95 16.95A7 7 0 0 1 5 12v-2" /> <path d="M18.89 13.23A7 7 0 0 0 19 12v-2" /> <path d="m2 2 20 20" /> <path d="M9 9v3a3 3 0 0 0 5.12 2.12" /></g></symbol>
+    <symbol id="i-head" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" /></g></symbol>
+    <symbol id="i-head-off" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14h-1.343" /> <path d="M9.128 3.47A9 9 0 0 1 21 12v3.343" /> <path d="m2 2 20 20" /> <path d="M20.414 20.414A2 2 0 0 1 19 21h-1a2 2 0 0 1-2-2v-3" /> <path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 2.636-6.364" /></g></symbol>
+    <symbol id="i-hangup" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10.1 13.9a14 14 0 0 0 3.732 2.668 1 1 0 0 0 1.213-.303l.355-.465A2 2 0 0 1 17 15h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2 18 18 0 0 1-12.728-5.272" /> <path d="M22 2 2 22" /> <path d="M4.76 13.582A18 18 0 0 1 2 4a2 2 0 0 1 2-2h3a2 2 0 0 1 2 2v3a2 2 0 0 1-.8 1.6l-.468.351a1 1 0 0 0-.292 1.233 14 14 0 0 0 .244.473" /></g></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" /> <path d="M12 5v14" /></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" /></g></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" /> <path d="M12 2v2" /> <path d="M12 20v2" /> <path d="m4.93 4.93 1.41 1.41" /> <path d="m17.66 17.66 1.41 1.41" /> <path d="M2 12h2" /> <path d="M20 12h2" /> <path d="m6.34 17.66-1.41 1.41" /> <path d="m19.07 4.93-1.41 1.41" /></g></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></g></symbol>
+    <symbol id="i-user-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M19 8v6m-3-3h6" /></g></symbol>
+    <symbol id="i-panel-close" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18m-7-12 3 3-3 3" /></g></symbol>
+    <symbol id="i-panel-open" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18m-5-12-3 3 3 3" /></g></symbol>
+    <symbol id="i-hash" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="9" y2="9" /> <line x1="4" x2="20" y1="15" y2="15" /> <line x1="10" x2="8" y1="3" y2="21" /> <line x1="16" x2="14" y1="3" y2="21" /></g></symbol>
+    <symbol id="i-crown" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" /> <path d="M5 21h14" /></g></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2" /> <path d="M7 11V7a5 5 0 0 1 10 0v4" /></g></symbol>
+    <symbol id="i-message" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z" /></g></symbol>
+    <symbol id="i-chat-off" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 19H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.7.7 0 0 1 2 21.286V5a2 2 0 0 1 1.184-1.826" /> <path d="m2 2 20 20" /> <path d="M8.656 3H20a2 2 0 0 1 2 2v11.344" /></g></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m16 17 5-5-5-5" /> <path d="M21 12H9" /> <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></g></symbol>
+    <symbol id="i-ban" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <path d="M4.929 4.929 19.07 19.071" /></g></symbol>
+    <symbol id="i-scroll-text" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 21h12a2 2 0 0 0 2-2v-2H10v2a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v3h4" /><path d="M19 17V5a2 2 0 0 0-2-2H4m6 5h5m-5 4h5" /></g></symbol>
+    <symbol id="i-badge" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></g></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" /> <circle cx="12" cy="12" r="3" /></g></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6" /></g></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></g></symbol>
+    <symbol id="i-pip" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4" /> <rect width="10" height="7" x="12" y="13" rx="2" /></g></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /> <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></g></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></g></symbol>
+    <symbol id="i-megaphone" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" /> <path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14" /> <path d="M8 6v8" /></g></symbol>
+    <symbol id="i-radio" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9" /> <path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5" /> <circle cx="12" cy="9" r="2" /> <path d="M16.2 4.8c2 2 2.26 5.11.8 7.47" /> <path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1" /> <path d="M9.5 18h5" /> <path d="m8 22 4-11 4 11" /></g></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z" /></g></symbol>
+    <symbol id="i-waves" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4" /> <path d="M9 5v14" /> <path d="M15 8v8" /> <path d="M20 10v4" /></g></symbol>
+    <symbol id="i-signal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h.01" /> <path d="M7 20v-4" /> <path d="M12 20v-8" /> <path d="M17 20V8" /> <path d="M22 4v16" /></g></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></g></symbol>
+    <symbol id="i-win-min" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14" /></g></symbol>
+    <symbol id="i-win-max" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /></g></symbol>
+    <symbol id="i-win-restore" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></g></symbol>
+    <symbol id="i-win-close" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18 6-12 12M6 6l12 12" /></g></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></g></symbol>
+    <symbol id="i-gamepad" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="10" y1="11" y2="11" /><line x1="8" x2="8" y1="9" y2="13" /><line x1="15" x2="15.01" y1="12" y2="12" /><line x1="18" x2="18.01" y1="10" y2="10" /><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z" /></g></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M10 8h.01" /><path d="M12 12h.01" /><path d="M14 8h.01" /><path d="M16 12h.01" /><path d="M18 8h.01" /><path d="M6 8h.01" /><path d="M7 16h10" /><path d="M8 12h.01" /><rect width="20" height="16" x="2" y="4" rx="2" /></g></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z" /><circle cx="13.5" cy="6.5" r=".5" fill="currentColor" /><circle cx="17.5" cy="10.5" r=".5" fill="currentColor" /><circle cx="6.5" cy="12.5" r=".5" fill="currentColor" /><circle cx="8.5" cy="7.5" r=".5" fill="currentColor" /></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></g></symbol>
+  </svg>
+
+  <div class="app">
+    <header class="titlebar">
+      <div class="brand">
+        <!-- 产品标识:社区的标志与名称在侧栏卡片里,顶栏不再重复(手机上卡片只在频道页,顶栏仍显示社区名) -->
+        <span class="app-brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><strong data-i18n="product.name"></strong><small data-i18n="product.tagline"></small></span>
+        <button class="guild-open" id="guild-open" type="button" data-i18n-title="ui.guildSettings"><span class="logo" id="guild-logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><strong id="guild-name"></strong></button>
+        <button class="tb-button" id="hub-open" type="button" aria-haspopup="menu" data-i18n-aria-label="ui.hubSwitch" data-i18n-title="ui.hubSwitch" hidden><svg aria-hidden="true"><use href="#i-down"/></svg></button>
+        <button class="guild-no" id="guild-number" type="button" data-i18n-title="ui.copyNumber"></button>
+        <span class="status" id="status"></span>
+      </div>
+      <div class="title-actions">
+        <button id="pip-toggle" class="tb-button" type="button" data-i18n-aria-label="ui.pinnedOverlay" data-i18n-title="ui.pinnedOverlay"><svg><use href="#i-pip"/></svg></button>
+        <button id="lang-toggle" class="tb-button lang-toggle" type="button"></button>
+        <button id="theme-toggle" class="tb-button" type="button" data-i18n-aria-label="ui.toggleTheme" data-i18n-title="ui.toggleLightDark"><svg><use href="#i-moon"/></svg></button>
+        <!-- 独立门户模式下社区栏隐藏,站长从这里进站长管理 -->
+        <button id="admin-top" class="tb-button" type="button" data-i18n-aria-label="ui.adminTitle" hidden><svg aria-hidden="true"><use href="#i-badge"/></svg></button>
+        <button id="alerts-open" class="tb-button" type="button" data-i18n-aria-label="ui.alerts" data-i18n-title="ui.alerts" hidden><svg><use href="#i-siren"/></svg><span class="tb-label" data-i18n="ui.alertsShort"></span><span class="count-badge" hidden></span></button>
+        <button id="dm-open" class="tb-button" type="button" data-i18n-aria-label="ui.directMessages" data-i18n-title="ui.directMessages" hidden><svg><use href="#i-message"/></svg><span class="dot" hidden></span></button>
+        <button id="roster-toggle" class="tb-button" type="button" aria-controls="roster" data-i18n-aria-label="ui.toggleRoster" data-i18n-title="ui.memberList"><svg><use href="#i-users"/></svg></button>
+        <button id="invites-open" class="tb-button" type="button" data-i18n-aria-label="ui.invites" data-i18n-title="ui.invites" hidden><svg><use href="#i-link"/></svg></button>
+        <button id="m-settings" class="tb-button m-only" type="button" data-i18n-aria-label="ui.userSettings"><svg><use href="#i-gear"/></svg></button>
+        <button id="m-me" class="m-only" type="button" data-i18n-aria-label="ui.myProfile" hidden></button>
+      </div>
+    </header>
+
+    <!-- 左侧社区栏(单服多社区):登录后常驻;已加入的社区一个一枚图标,底部「+」加入或新建 -->
+    <nav id="guild-rail" class="guild-rail" data-i18n-aria-label="ui.guildRail" hidden>
+      <div id="guild-list" class="guild-list"></div>
+      <button id="admin-open" class="guild-add guild-admin" type="button" data-i18n-aria-label="ui.adminTitle" hidden><svg aria-hidden="true"><use href="#i-badge"/></svg></button>
+      <button id="guild-add-open" class="guild-add" type="button" data-i18n-aria-label="ui.guildAdd"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+    </nav>
+
+    <aside class="sidebar" data-i18n-aria-label="ui.guildChannels">
+      <!-- 社区卡片(参照 KOOK):头图 + 标志 + 名称 + 频道号;没上传头图时显示默认头图(dialogs.js 的 renderGuild) -->
+      <div class="guild-card" id="guild-card" hidden></div>
+      <div class="side-head"><span data-i18n="ui.channels"></span><button id="channel-add" class="ghost-icon" data-i18n-aria-label="ui.newChannel" data-i18n-title="ui.newChannel" hidden><svg><use href="#i-plus"/></svg></button></div>
+      <button id="sidebar-invite" class="button" type="button" hidden><svg aria-hidden="true"><use href="#i-user-plus"/></svg><span data-i18n="ui.inviteMembers"></span></button>
+      <nav id="channels" class="channels" data-i18n-aria-label="ui.voiceChannels"></nav>
+    </aside>
+
+    <main class="main" data-i18n-aria-label="ui.currentChannel">
+      <div id="room-heading" class="room-head"><button id="roster-open" class="ghost-icon" type="button" aria-controls="roster" data-i18n-aria-label="ui.expandRoster" data-i18n-title="ui.expandRoster" hidden><svg><use href="#i-panel-open"/></svg></button></div>
+      <div id="room-listen-bar" class="listen-bar" hidden></div>
+      <div id="room-notice" class="room-notice" hidden>
+        <button class="text-button" type="button" aria-expanded="false"><svg aria-hidden="true"><use href="#i-megaphone"/></svg><span class="truncate"></span></button>
+        <button class="ghost-icon" type="button" data-i18n-aria-label="ui.closeAnnouncement" data-i18n-title="ui.closeAnnouncement"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button>
+      </div>
+      <div id="alert-banner" class="alert-banner" role="alert" hidden></div>
+      <section id="stage" class="stage" data-i18n-aria-label="ui.channelMembers"></section>
+      <section class="chat" data-i18n-aria-label="ui.channelChat">
+        <div id="messages" class="messages" role="log" data-i18n-aria-label="ui.channelMessages"></div>
+        <form id="chat-form" class="composer">
+          <div class="typing" aria-live="polite" hidden></div><button class="jump-latest" type="button" hidden></button>
+          <div class="draft-bar" hidden></div><div class="mention-picker" role="listbox" hidden></div>
+          <button class="ghost-icon attach" type="button" data-attach data-i18n-aria-label="ui.attachImage" data-i18n-title="ui.attachImage"><svg><use href="#i-image"/></svg></button><input class="attach-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <textarea name="text" rows="1" data-i18n-aria-label="ui.channelMessages" maxlength="500" data-i18n-placeholder="ui.channelMessageHint" autocomplete="off"></textarea>
+          <button class="button primary" type="submit" data-i18n="ui.send"></button>
+        </form>
+      </section>
+    </main>
+
+    <aside class="roster" id="roster" data-i18n-aria-label="ui.guildMembers">
+      <div class="side-head"><span data-i18n="ui.members"></span><span class="count" id="member-count"></span><button id="bans-open" class="ghost-icon" type="button" hidden data-i18n-aria-label="ui.banList"><svg aria-hidden="true"><use href="#i-ban"/></svg></button><button id="logs-open" class="ghost-icon" type="button" hidden data-i18n-aria-label="ui.logs" data-i18n-title="ui.logs"><svg aria-hidden="true"><use href="#i-scroll-text"/></svg></button><button id="roster-close" class="ghost-icon" type="button" aria-controls="roster" data-i18n-aria-label="ui.collapseRoster" data-i18n-title="ui.collapseRoster"><svg><use href="#i-panel-close"/></svg></button></div>
+      <div id="members" class="members"></div>
+      <p class="roster-tip" data-i18n="ui.manageMemberHint"></p>
+      <details class="legend"><summary><span class="chevron" aria-hidden="true"></span><span data-i18n="ui.rolesGuide"></span></summary><div id="legend-roles"></div></details>
+    </aside>
+
+    <!-- 底部状态栏(参照 YY):我的语音控制 · 说话状态 · 喊话 · 连接 -->
+    <footer class="statusbar" data-i18n-aria-label="ui.voiceStatus">
+      <div class="sb-main" id="identity"></div>
+      <div class="sb-shout" id="voice-card" data-i18n-aria-label="ui.shout" hidden></div>
+      <div class="sb-link" id="voice-link"></div>
+      <button id="voice-expand" class="m-only" type="button" aria-expanded="false" aria-controls="voice-console" data-i18n-aria-label="ui.voiceConsole"><svg><use href="#i-up"/></svg></button>
+      <div id="voice-console" class="m-only"></div>
+    </footer>
+
+    <!-- 零社区引导页:账号还在,但一个社区都没加入(被移出最后一个社区、社区被解散)时盖住工作区 -->
+    <section id="empty-guild" class="empty-guild" data-i18n-aria-label="ui.emptyGuildTitle" hidden>
+      <div class="eg-card">
+        <span class="logo eg-logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <h2 data-i18n="ui.emptyGuildTitle"></h2>
+        <p class="eg-who"><span data-i18n="ui.emptyGuildSigned"></span><strong id="empty-guild-name" class="truncate"></strong></p>
+        <p class="eg-hint" data-i18n="ui.emptyGuildHint"></p>
+        <form id="empty-join-form" class="eg-join"><input name="code" required maxlength="300" autocomplete="off" data-i18n-placeholder="ui.guildJoinPlaceholder" data-i18n-aria-label="ui.guildJoinCode"><button class="button primary" type="submit" data-i18n="ui.guildJoin"></button></form>
+        <div class="guild-discover" id="empty-discover">
+          <h3 data-i18n="ui.discoverTitle"></h3>
+          <input type="search" maxlength="40" autocomplete="off" data-i18n-placeholder="ui.discoverPlaceholder" data-i18n-aria-label="ui.discoverPlaceholder">
+          <div class="discover-list"></div>
+        </div>
+        <button class="button primary block" type="button" id="empty-admin" data-i18n="ui.setupOpenAdmin" hidden></button>
+        <button class="button block" type="button" id="empty-create" data-i18n="ui.guildCreateNew" hidden></button>
+        <button class="text-button" type="button" id="empty-logout" data-i18n="ui.logout"></button>
+      </div>
+    </section>
+
+    <!-- 手机底部导航(≤680px 才显示):频道 / 聊天 / 成员 -->
+    <nav id="tabbar" class="tabbar m-only" data-i18n-aria-label="ui.mobileTabs">
+      <button type="button" data-tab="channels"><svg aria-hidden="true"><use href="#i-speaker"/></svg><span data-i18n="ui.channels"></span><b class="tab-badge" hidden></b></button>
+      <button type="button" data-tab="chat"><svg aria-hidden="true"><use href="#i-message"/></svg><span data-i18n="ui.tabChat"></span></button>
+      <button type="button" data-tab="members"><svg aria-hidden="true"><use href="#i-users"/></svg><span data-i18n="ui.members"></span><b class="tab-badge quiet" hidden></b></button>
+    </nav>
+  </div>
+  <div id="sheet-backdrop" class="m-only"></div>
+
+  <dialog id="dm-dialog" class="dm-window" aria-labelledby="dm-name">
+    <div class="modal-title">
+      <span id="dm-avatar"></span>
+      <h2 id="dm-name" class="truncate"></h2>
+      <button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button>
+    </div>
+    <div id="dm-messages" class="messages" role="log" data-i18n-aria-label="ui.dmMessages"></div>
+    <form id="dm-form" class="composer">
+      <div class="typing" aria-live="polite" hidden></div><button class="jump-latest" type="button" hidden></button>
+      <div class="draft-bar" hidden></div><div class="mention-picker" role="listbox" hidden></div>
+      <button class="ghost-icon attach" type="button" data-attach data-i18n-aria-label="ui.attachImage" data-i18n-title="ui.attachImage"><svg><use href="#i-image"/></svg></button><input class="attach-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+      <textarea name="text" rows="1" data-i18n-aria-label="ui.dmMessages" maxlength="500" data-i18n-placeholder="ui.dmMessageHint" autocomplete="off" autofocus></textarea>
+      <button class="button primary" type="submit" data-i18n="ui.send"></button>
+    </form>
+  </dialog>
+
+  <dialog id="room-dialog">
+    <form id="room-form" class="modal">
+      <div class="modal-title"><h2 id="room-form-title" class="truncate"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <input type="hidden" name="room">
+      <div class="dialog-columns">
+        <div class="dialog-column">
+          <div class="avatar-edit"><span id="room-image-preview" class="room-thumb big"></span><label class="button"><span data-i18n="ui.channelImage"></span><input type="file" id="room-image-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label></div>
+          <label><span data-i18n="ui.channelName"></span><input name="name" maxlength="24" required></label>
+          <label><span data-i18n="ui.description"></span><input name="description" maxlength="80"></label>
+          <label><span data-i18n="ui.channelAnnouncement"></span><textarea name="notice" maxlength="500" rows="4" data-i18n-placeholder="ui.announcementHint"></textarea></label>
+        </div>
+        <div class="dialog-column">
+          <label><span data-i18n="ui.channelMode"></span><select name="mode"></select></label>
+          <label><span data-i18n="ui.queueTime"></span><input name="micTime" type="number" min="30" max="3600" step="30" required></label>
+          <label><span data-i18n="ui.channelAccess"></span><select name="minRole"></select></label>
+          <fieldset class="checks" data-room-groups hidden></fieldset>
+          <label class="inline"><input type="checkbox" name="hidden"><span data-i18n="ui.hideRoom"></span></label>
+          <fieldset id="room-listen" class="alert-pick" hidden></fieldset>
+        </div>
+      </div>
+      <button class="button primary block" type="submit" data-i18n="ui.save"></button>
+    </form>
+  </dialog>
+  <!-- 社区设置中心:左侧分区导航 + 右侧独立滚动的内容区(手机上导航变成标题栏下的横滑分段条)。
+       外层用 div 不用 form:各分区有自己的表单,不能嵌套。普通成员只看「概览」(只读)与底部的退出 -->
+  <dialog id="guild-dialog">
+    <div class="modal hub-modal">
+      <div class="modal-title"><h2 class="truncate" data-i18n="ui.guildSettings" data-i18n-title="ui.guildSettings"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <div id="guild-edit" class="hub guild-edit">
+        <nav class="hub-nav" id="guild-nav" data-i18n-aria-label="ui.guildSettings">
+          <button type="button" data-section="basic"><svg aria-hidden="true"><use href="#i-info"/></svg><span class="truncate" data-i18n="ui.hubBasic"></span></button>
+          <button type="button" data-section="access"><svg aria-hidden="true"><use href="#i-user-plus"/></svg><span class="truncate" data-i18n="ui.hubAccess"></span></button>
+          <button type="button" data-section="games"><svg aria-hidden="true"><use href="#i-gamepad"/></svg><span class="truncate" data-i18n="ui.hubGames"></span></button>
+          <button type="button" data-section="integrations"><svg aria-hidden="true"><use href="#i-link"/></svg><span class="truncate" data-i18n="ui.hubIntegrations"></span></button>
+          <button type="button" data-section="moderation"><svg aria-hidden="true"><use href="#i-badge"/></svg><span class="truncate" data-i18n="ui.hubModeration"></span></button>
+        </nav>
+        <div class="hub-body">
+          <section class="hub-pane" data-pane="basic">
+            <div class="banner-preview" id="guild-banner-preview"></div>
+            <div class="guild-head"><span class="room-thumb big" id="guild-logo-preview"></span><div><strong id="guild-dialog-name" class="truncate"></strong><button class="guild-no" type="button" id="guild-dialog-number"></button></div></div>
+            <p class="guild-intro" id="guild-intro-view"></p>
+            <form id="guild-form" class="hub-form edit-fields">
+              <div class="banner-edit">
+                <div class="banner-actions"><label class="button"><span class="truncate" data-i18n="ui.guildLogo" data-i18n-title="ui.guildLogo"></span><input type="file" id="guild-logo-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label><label class="button"><span class="truncate" data-i18n="ui.guildBanner" data-i18n-title="ui.guildBanner"></span><input type="file" id="guild-banner-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label><button class="text-button" type="button" id="guild-banner-remove" data-i18n="ui.guildBannerRemove" hidden></button></div>
+                <small data-i18n="ui.guildBannerHint"></small>
+              </div>
+              <label><span class="truncate" data-i18n="ui.guildName" data-i18n-title="ui.guildName"></span><input name="name" maxlength="28" required></label>
+              <label><span class="truncate" data-i18n="ui.guildIntro" data-i18n-title="ui.guildIntro"></span><textarea name="intro" maxlength="500" rows="4" data-i18n-placeholder="ui.guildIntroHint"></textarea></label>
+              <div class="term-row">
+                <label><span data-i18n="ui.termChinese"></span><input name="term" list="term-presets" maxlength="4" required></label>
+                <datalist id="term-presets"></datalist>
+                <label><span data-i18n="ui.termEnglish"></span><input name="termEn" maxlength="24" required></label>
+                <small class="truncate" data-i18n="ui.termHint" data-i18n-title="ui.termHint"></small>
+              </div>
+              <fieldset class="swatches"><legend class="truncate" data-i18n="ui.guildAccent" data-i18n-title="ui.guildAccent"></legend><div class="accent-row" id="guild-accent-row"></div></fieldset>
+              <!-- 专属域名前缀:站长或(站长允许时的)频道所有者可编辑,实时预览专属网址;没权限但已设前缀时只读显示网址 -->
+              <div class="hub-form" id="guild-domain" hidden>
+                <label id="guild-slug-field"><span class="truncate" data-i18n="ui.guildSlug" data-i18n-title="ui.guildSlug"></span><input name="slug" maxlength="24" autocomplete="off" spellcheck="false"></label>
+                <small class="admin-hint" id="guild-slug-hint" data-i18n="ui.guildSlugHint"></small>
+                <label><span data-i18n="ui.guildUrl"></span><span class="eg-join"><input id="guild-url" readonly><button class="button" type="button" id="guild-url-copy" data-i18n="ui.copy"></button></span></label>
+                <label class="inline" id="guild-standalone-field"><input type="checkbox" name="standalone"><span data-i18n="ui.standalone"></span></label>
+                <small class="admin-hint" id="guild-standalone-hint" data-i18n="ui.standaloneHint"></small>
+              </div>
+              <div class="hub-pair">
+                <label><span class="truncate" data-i18n="ui.guildLang" data-i18n-title="ui.guildLang"></span><select name="lang"><option value="zh-CN" data-i18n="ui.chinese"></option><option value="en" data-i18n="ui.english"></option></select></label>
+                <label><span class="truncate" data-i18n="ui.guildTimeZone" data-i18n-title="ui.guildTimeZone"></span><select name="timeZone"></select></label>
+              </div>
+              <small class="admin-hint" data-i18n="ui.guildLangHint"></small>
+              <!-- 挂机自动移动(独立开关,默认关):超时没开口的人移入挂机频道;关掉时保留已选的频道与超时 -->
+              <label class="inline"><input type="checkbox" name="afkEnabled"><span data-i18n="ui.afkEnabled"></span></label>
+              <div class="hub-pair">
+                <label><span class="truncate" data-i18n="ui.afkRoom" data-i18n-title="ui.afkRoom"></span><select name="afkRoomId"></select></label>
+                <label><span class="truncate" data-i18n="ui.afkMinutes" data-i18n-title="ui.afkMinutes"></span><select name="afkMinutes"></select></label>
+              </div>
+              <small class="admin-hint" data-i18n="ui.afkHint"></small>
+              <button class="button primary" type="submit" data-i18n="ui.save"></button>
+            </form>
+            <!-- 危险操作:与「保存」分开放;非频道所有者可退出,频道所有者或站长可解散 -->
+            <div class="guild-danger" id="guild-danger">
+              <button class="button danger" type="button" id="guild-leave" data-i18n="ui.guildLeave" hidden></button>
+              <button class="button danger" type="button" id="guild-delete" data-i18n="ui.guildDelete" hidden></button>
+            </div>
+          </section>
+          <section class="hub-pane" data-pane="access" hidden>
+            <form id="guild-access-form" class="hub-form">
+              <h3 data-i18n="ui.joinRules"></h3>
+              <label><span data-i18n="ui.receptionChannel"></span><select name="reception"></select></label>
+              <label class="inline"><input type="checkbox" name="guestsReceptionOnly"><span data-i18n="ui.receptionOnly"></span></label>
+              <label class="inline"><input type="checkbox" name="publicJoin"><span data-i18n="ui.publicJoin"></span></label>
+              <label><span data-i18n="ui.dmPolicy"></span><select name="dmPolicy"><option value="all" data-i18n="ui.dmPolicyAll"></option><option value="noGuest" data-i18n="ui.dmPolicyNoGuest"></option><option value="staffOnly" data-i18n="ui.dmPolicyStaffOnly"></option></select></label>
+              <label><span data-i18n="ui.countMinRole"></span><select name="countMinRole"></select></label>
+              <label><span data-i18n="ui.peekMinRole"></span><select name="peekMinRole"></select></label>
+              <small class="admin-hint" id="guild-privacy-hint" data-i18n="ui.privacyHint"></small>
+              <button class="button primary" type="submit" data-i18n="ui.save"></button>
+            </form>
+            <!-- 频道权限组:OW / VP / 站长可增改删,MA 只读 -->
+            <div class="hub-section">
+              <h3 data-i18n="ui.accessGroups"></h3>
+              <form id="group-form" class="eve-row"><input name="name" maxlength="20" required data-i18n-placeholder="ui.groupName" data-i18n-aria-label="ui.groupName"><button class="button" type="submit" data-i18n="ui.add"></button></form>
+              <div id="group-list" class="ban-list"></div>
+              <small class="admin-hint" data-i18n="ui.accessGroupsHint"></small>
+            </div>
+            <div class="hub-section">
+              <h3 data-i18n="ui.invites"></h3>
+              <form id="invite-form" class="invite-form">
+                <label><span data-i18n="ui.expiry"></span><select name="days"><option value="1" data-i18n="ui.oneDay"></option><option value="7" selected data-i18n="ui.sevenDays"></option><option value="30" data-i18n="ui.thirtyDays"></option><option value="0" data-i18n="ui.never"></option></select></label>
+                <label><span data-i18n="ui.uses"></span><select name="maxUses"><option value="1" data-i18n="ui.oneUse"></option><option value="10" selected data-i18n="ui.tenUses"></option><option value="50" data-i18n="ui.fiftyUses"></option><option value="0" data-i18n="ui.unlimited"></option></select></label>
+                <label><span data-i18n="ui.role"></span><select name="role"><option value="member" data-i18n="role.member"></option><option value="vip" data-i18n="role.vip"></option><option value="guest" data-i18n="role.guest"></option></select></label>
+                <button class="button primary" type="submit" data-i18n="ui.generate"></button>
+              </form>
+              <div id="invite-list" class="ban-list"></div>
+            </div>
+            <!-- 临时访客链接:限时、锁定单一频道、免注册;一键清退全部临时访客 -->
+            <div class="hub-section" id="temp-section">
+              <h3 data-i18n="ui.tempLinks"></h3>
+              <form id="temp-link-form" class="invite-form temp-link-form">
+                <label><span class="truncate" data-i18n="ui.tempRoom"></span><select name="roomId" required></select></label>
+                <label><span class="truncate" data-i18n="ui.tempLabel"></span><input name="label" maxlength="24" data-i18n-placeholder="ui.tempLabelHint"></label>
+                <label><span class="truncate" data-i18n="ui.expiry"></span><select name="hours"></select></label>
+                <label><span class="truncate" data-i18n="ui.uses"></span><select name="maxUses"></select></label>
+                <label class="inline"><input type="checkbox" name="allowTalk" checked><span data-i18n="ui.tempAllowTalk"></span></label>
+                <button class="button primary" type="submit" data-i18n="ui.generate"></button>
+              </form>
+              <div id="temp-link-list" class="ban-list"></div>
+              <button class="button danger block" type="button" id="temp-purge-all"></button>
+              <small class="admin-hint" data-i18n="ui.tempHint"></small>
+            </div>
+          </section>
+          <section class="hub-pane" data-pane="games" hidden>
+            <!-- 游戏插件槽位:列表态是一张张游戏卡片(dialogs.js 的 GAME_PLUGINS),点「配置」就地换成该游戏的配置面板 -->
+            <div id="game-list" class="game-list"></div>
+            <div id="game-config" class="hub-form" hidden>
+              <button class="text-button hub-back" type="button" id="game-back"><svg aria-hidden="true"><use href="#i-back"/></svg><span data-i18n="ui.gamesBack"></span></button>
+              <form id="eve-form" class="eve-modal hub-form">
+                <h3 class="truncate" data-i18n="ui.eveTitle" data-i18n-title="ui.eveTitle"></h3>
+                <div class="dialog-columns">
+                  <div class="dialog-column">
+                    <label class="inline"><input type="checkbox" name="enabled"><span data-i18n="ui.eveEnabled"></span></label>
+                    <label><span data-i18n="ui.eveCallback"></span><span class="eve-row"><input id="eve-callback" readonly><button class="button" type="button" id="eve-callback-copy" data-i18n="ui.copy"></button></span></label>
+                    <label><span data-i18n="ui.eveClientId"></span><input name="clientId" maxlength="64" autocomplete="off"></label>
+                    <label><span data-i18n="ui.eveClientSecret"></span><input name="clientSecret" type="password" maxlength="128" autocomplete="new-password"></label>
+                    <fieldset class="seg"><legend data-i18n="ui.eveAuthority"></legend>
+                      <label><input type="radio" name="authority" value="builtin"><span data-i18n="ui.eveBuiltin"></span></label>
+                      <label><input type="radio" name="authority" value="external"><span data-i18n="ui.eveExternal"></span></label>
+                    </fieldset>
+                    <p id="eve-external-hint" data-i18n="ui.eveExternalHint"></p>
+                    <div id="eve-policy">
+                      <label><span data-i18n="ui.eveUnmatched"></span><select name="unmatched"><option value="deny" data-i18n="ui.eveDeny"></option><option value="guest" data-i18n="ui.eveAsGuest"></option></select></label>
+                      <label><span data-i18n="ui.eveOnLeave"></span><select name="onLeave"><option value="guest" data-i18n="ui.eveToGuest"></option><option value="kick" data-i18n="ui.eveKick"></option></select></label>
+                      <label class="inline"><input type="checkbox" name="protectAdmins"><span data-i18n="ui.eveProtectAdmins"></span></label>
+                      <label class="inline"><input type="checkbox" name="syncNickname"><span data-i18n="ui.eveSyncNickname"></span></label>
+                      <small id="eve-preview" class="truncate"></small>
+                    </div>
+                  </div>
+                  <div class="dialog-column" id="eve-rules">
+                    <fieldset class="seg"><legend data-i18n="ui.eveScopeMode"></legend>
+                      <label><input type="radio" name="scopeMode" value="corp"><span data-i18n="ui.eveCorpMode"></span></label>
+                      <label><input type="radio" name="scopeMode" value="alliance"><span data-i18n="ui.eveAllianceMode"></span></label>
+                    </fieldset>
+                    <h3 id="eve-primary-title"></h3>
+                    <span class="eve-row"><input id="eve-primary-query" maxlength="64" data-i18n-placeholder="ui.eveQueryHint"><button class="button" type="button" data-eve-resolve="primary" data-i18n="ui.eveResolve"></button><button class="button" type="button" id="eve-mine"></button></span>
+                    <span class="eve-row"><span id="eve-primary-name" class="eve-name truncate"></span><select id="eve-primary-role"></select></span>
+                    <span class="eve-row" id="eve-same-alliance"><label class="inline"><input type="checkbox" name="allowSameAlliance"><span class="truncate" id="eve-same-label"></span></label><select name="sameAllianceRole"></select></span>
+                    <h3 id="eve-rules-title"></h3>
+                    <div id="eve-rule-list" class="eve-list"></div>
+                    <span class="eve-row"><select id="eve-add-type"><option value="corp" data-i18n="ui.eveCorp"></option><option value="alliance" data-i18n="ui.eveAlliance"></option></select><input id="eve-add-query" maxlength="64" data-i18n-placeholder="ui.eveQueryHint"><button class="button" type="button" data-eve-resolve="rule" data-i18n="ui.eveAdd"></button></span>
+                  </div>
+                </div>
+                <div class="dialog-actions">
+                  <button class="button" type="button" id="eve-sync" data-i18n="ui.eveSyncNow"></button>
+                  <button class="button primary" type="submit" data-i18n="ui.save"></button>
+                </div>
+              </form>
+            </div>
+          </section>
+          <section class="hub-pane" data-pane="integrations" hidden>
+            <div class="hub-section">
+              <h3 class="truncate" data-i18n="ui.botTokens" data-i18n-title="ui.botTokens"></h3>
+              <form id="bot-token-form" class="bot-token-form">
+                <label><span data-i18n="ui.botTokenName"></span><input name="name" maxlength="32" required></label>
+                <fieldset class="checks"><legend data-i18n="ui.botTokenScopes"></legend>
+                  <label><input type="checkbox" name="members:read" checked><span class="truncate" data-i18n="ui.botScopeRead"></span></label>
+                  <label><input type="checkbox" name="members:write" checked><span class="truncate" data-i18n="ui.botScopeWrite"></span></label>
+                  <label><input type="checkbox" name="alerts:write" checked><span class="truncate" data-i18n="ui.botScopeAlerts"></span></label>
+                  <label><input type="checkbox" name="ops:read"><span class="truncate" data-i18n="ui.botScopeOps"></span></label>
+                  <label><input type="checkbox" name="audit:read"><span class="truncate" data-i18n="ui.botScopeAudit" data-i18n-title="ui.botScopeAudit"></span></label>
+                  <label><input type="checkbox" name="members:admin"><span class="truncate" data-i18n="ui.botScopeAdmin" data-i18n-title="ui.botScopeAdmin"></span></label>
+                </fieldset>
+                <button class="button primary" type="submit" data-i18n="ui.generate"></button>
+              </form>
+              <div id="bot-token-new" class="bot-token-new" hidden>
+                <strong data-i18n="ui.botTokenOnce"></strong>
+                <span class="eve-row"><input id="bot-token-value" readonly><button class="button" type="button" id="bot-token-copy" data-i18n="ui.copy"></button></span>
+              </div>
+              <div id="bot-token-list" class="ban-list"></div>
+            </div>
+            <section id="webhooks" class="webhooks hub-section">
+              <h3 data-i18n="ui.webhooks"></h3>
+              <div id="webhook-list" class="ban-list"></div>
+              <form id="webhook-form" class="webhook-form"><select name="type"></select><input name="url" type="url" required maxlength="500" data-i18n-placeholder="ui.webhookUrl"><button class="button" type="submit" data-i18n="ui.add"></button></form>
+              <small data-i18n="ui.webhookHint"></small>
+            </section>
+          </section>
+          <section class="hub-pane" data-pane="moderation" hidden>
+            <!-- 四段切换:黑名单 / 管理日志 / 语音日志 / 多号关联;后两段切过去才拉取(不走实时推送) -->
+            <div class="auth-tabs hub-tabs" role="tablist" id="moderation-tabs">
+              <button type="button" role="tab" data-mod-tab="bans" aria-selected="true" data-i18n="ui.banList"></button>
+              <button type="button" role="tab" data-mod-tab="logs" aria-selected="false" data-i18n="ui.modLogs"></button>
+              <button type="button" role="tab" data-mod-tab="voice" aria-selected="false" data-i18n="ui.voiceLogs"></button>
+              <button type="button" role="tab" data-mod-tab="alts" aria-selected="false" data-i18n="ui.altAccounts"></button>
+            </div>
+            <div class="hub-section" data-mod-panel="bans">
+              <div id="ban-list" class="ban-list"></div>
+              <p data-i18n="ui.banHint"></p>
+            </div>
+            <div class="hub-section" data-mod-panel="logs" hidden>
+              <div id="log-list" class="ban-list"></div>
+            </div>
+            <div class="hub-section" data-mod-panel="voice" hidden>
+              <form id="voice-log-filter" class="audit-filter">
+                <select name="member" data-i18n-aria-label="ui.allMembers"></select>
+                <select name="room" data-i18n-aria-label="ui.allChannels"></select>
+                <button class="button" type="submit" data-i18n="ui.refresh"></button>
+              </form>
+              <div id="voice-log-list" class="ban-list"></div>
+              <button class="button audit-more" type="button" id="voice-log-more" data-i18n="ui.loadMore" hidden></button>
+            </div>
+            <div class="hub-section" data-mod-panel="alts" hidden>
+              <p class="audit-hint" data-i18n="ui.altHint"></p>
+              <div id="alt-list" class="game-list"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="share-dialog">
+    <div class="modal">
+      <div class="modal-title"><h2 data-i18n="ui.shareChannel"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <pre class="share-text" id="share-text"></pre>
+      <button class="button primary block" type="button" id="share-copy" data-i18n="ui.copyShare"></button>
+      <button class="button block" type="button" id="share-invite" hidden data-i18n="ui.includeInvite"></button>
+      <small data-i18n="ui.shareHint"></small>
+    </div>
+  </dialog>
+  <dialog id="reset-password-dialog">
+    <div class="modal">
+      <div class="modal-title"><h2 data-i18n="ui.resetPassword"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <pre class="share-text" id="reset-password-text"></pre>
+      <button class="button primary block" type="button" id="reset-password-copy" data-i18n="ui.copyPassword"></button>
+      <small data-i18n="ui.resetPasswordHint"></small>
+    </div>
+  </dialog>
+  <!-- 个人设置中心:与社区设置中心同一套分栏壳。偏好项改了即生效并写入本机设置;账号修改仍走独立的 #account-form -->
+  <dialog id="settings-dialog">
+    <div class="modal hub-modal">
+      <div class="modal-title"><h2 class="truncate" data-i18n="ui.userSettings" data-i18n-title="ui.userSettings"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <div class="hub">
+        <nav class="hub-nav" id="settings-nav" data-i18n-aria-label="ui.userSettings">
+          <button type="button" data-section="audio"><svg aria-hidden="true"><use href="#i-mic"/></svg><span class="truncate" data-i18n="ui.hubAudio"></span></button>
+          <button type="button" data-section="keys"><svg aria-hidden="true"><use href="#i-keyboard"/></svg><span class="truncate" data-i18n="ui.hubKeys"></span></button>
+          <button type="button" data-section="appearance"><svg aria-hidden="true"><use href="#i-palette"/></svg><span class="truncate" data-i18n="ui.hubAppearance"></span></button>
+          <button type="button" data-section="overlay"><svg aria-hidden="true"><use href="#i-pip"/></svg><span class="truncate" data-i18n="ui.hubOverlay"></span></button>
+          <button type="button" data-section="account"><svg aria-hidden="true"><use href="#i-lock"/></svg><span class="truncate" data-i18n="ui.account"></span></button>
+        </nav>
+        <div class="hub-body">
+          <!-- 偏好项都在 #settings-form 里(改了即生效,oninput 统一处理);账号表单在它外面,不嵌套 -->
+          <form id="settings-form" class="hub-prefs" method="dialog">
+            <section class="hub-pane" data-pane="audio">
+              <fieldset class="seg"><legend data-i18n="ui.talkMode"></legend>
+                <label><input type="radio" name="mode" value="ptt"><span data-i18n="ui.ptt"></span></label>
+                <label><input type="radio" name="mode" value="vad"><span data-i18n="ui.vad"></span></label>
+              </fieldset>
+              <div class="vad-row" id="vad-row"><span data-i18n="ui.sensitivity"></span><div class="meter"><i id="vad-level"></i><b id="vad-mark"></b></div><input type="range" name="threshold" min="0" max="30" step="1" data-i18n-aria-label="ui.threshold"></div>
+              <div class="hub-pair">
+                <label><span data-i18n="ui.audioIn"></span><select name="audioIn"></select></label>
+                <label id="audio-out-field"><span data-i18n="ui.audioOut"></span><select name="audioOut"></select></label>
+              </div>
+              <label class="volume-row"><span data-i18n="ui.micGain"></span><span class="volume"><input type="range" name="micGain" min="0" max="200" step="5"><span></span></span></label>
+              <!-- 试麦:只在本机回放(voice.startMicTest),旁边的音量条在按键说话模式下也跟着麦克风跳 -->
+              <div class="mic-test-row"><button class="button" type="button" id="mic-test-toggle" aria-pressed="false"></button><div class="meter"><i id="mic-test-level"></i></div></div>
+              <small class="admin-hint" data-i18n="ui.micTestHint"></small>
+              <label class="volume-row"><span data-i18n="ui.outputVolume"></span><span class="volume"><input type="range" name="outputVolume" min="0" max="300" step="5"><span></span></span></label>
+              <fieldset class="checks"><legend data-i18n="ui.audio"></legend>
+                <label><input type="checkbox" name="rnnoise"><span data-i18n="ui.rnnoise"></span></label>
+                <label><input type="checkbox" name="noiseSuppression"><span data-i18n="ui.noiseSuppression"></span></label>
+                <label><input type="checkbox" name="echoCancellation"><span data-i18n="ui.echoCancellation"></span></label>
+                <label><input type="checkbox" name="autoGainControl"><span data-i18n="ui.autoGain"></span></label>
+                <label><input type="checkbox" name="ducking"><span data-i18n="ui.ducking"></span></label>
+                <label><input type="checkbox" name="channelSounds"><span data-i18n="ui.channelSounds"></span></label>
+              </fieldset>
+            </section>
+            <section class="hub-pane" data-pane="keys" hidden>
+              <div class="keys" id="key-list"></div>
+              <p data-i18n="ui.hotkeyHint"></p>
+            </section>
+            <section class="hub-pane" data-pane="appearance" hidden>
+              <label><span data-i18n="ui.language"></span><select name="language" id="language"><option value="zh-CN" data-i18n="ui.chinese"></option><option value="en" data-i18n="ui.english"></option></select></label>
+              <small class="admin-hint" data-i18n="ui.languageHint"></small>
+              <fieldset class="seg"><legend data-i18n="ui.theme"></legend>
+                <label><input type="radio" name="theme" value="light"><span data-i18n="ui.themeLight"></span></label>
+                <label><input type="radio" name="theme" value="dark"><span data-i18n="ui.themeDark"></span></label>
+              </fieldset>
+              <fieldset class="swatches"><legend data-i18n="ui.accent"></legend><div class="accent-row" id="accent-row"></div></fieldset>
+            </section>
+            <section class="hub-pane" data-pane="overlay" hidden>
+              <fieldset class="seg"><legend data-i18n="ui.inGame"></legend>
+                <label><input type="radio" name="overlay" value="all"><span data-i18n="ui.allMembers"></span></label>
+                <label><input type="radio" name="overlay" value="speaking"><span data-i18n="ui.speakersOnly"></span></label>
+              </fieldset>
+              <button class="button" type="button" id="overlay-move" hidden data-i18n="ui.moveOverlay"></button>
+              <div class="obs-row"><button class="button" type="button" id="obs-copy" data-i18n="ui.copyObs"></button><small data-i18n="ui.obsHint"></small></div>
+            </section>
+          </form>
+          <section class="hub-pane" data-pane="account" hidden>
+            <form id="account-form" class="hub-form">
+              <h3 id="account-title"></h3>
+              <p id="account-hint"></p>
+              <label><span data-i18n="ui.username"></span><input name="username" required pattern="[a-z0-9_]{3,20}" maxlength="20" autocomplete="username"></label>
+              <p id="account-email" hidden></p>
+              <!-- 改密补绑邮箱:邮箱验证开启且还没绑邮箱时才显示;否则整块隐藏、输入框禁用,提交的数据与原来一致 -->
+              <p id="account-bind-note" data-i18n="ui.bindEmailNote" hidden></p>
+              <label id="account-bind-email" hidden><span data-i18n="ui.email"></span><span class="eg-join"><input name="email" type="email" required maxlength="120" autocomplete="email" disabled><button class="button" type="button" id="bind-code-send" data-i18n="ui.emailCodeSend"></button></span></label>
+              <label id="account-bind-code" hidden><span data-i18n="ui.emailCode"></span><input name="emailCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled data-i18n-placeholder="ui.emailCodeHint"></label>
+              <label id="old-password-field"><span data-i18n="ui.currentPassword"></span><input name="oldPassword" type="password" maxlength="128" autocomplete="current-password"></label>
+              <label><span data-i18n="ui.newPassword"></span><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+              <button class="button primary" type="submit" data-i18n="ui.save"></button>
+            </form>
+            <form id="email-change-form" class="hub-form hub-section" hidden>
+              <h3 data-i18n="ui.changeEmail"></h3>
+              <label><span data-i18n="ui.newEmail"></span><span class="eg-join"><input name="email" type="email" required maxlength="120" autocomplete="email"><button class="button" type="button" id="change-code-send" data-i18n="ui.emailCodeSend"></button></span></label>
+              <label><span data-i18n="ui.emailCode"></span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" data-i18n-placeholder="ui.emailCodeHint"></label>
+              <label id="change-password-field"><span data-i18n="ui.currentPassword"></span><input name="password" type="password" maxlength="128" autocomplete="current-password"></label>
+              <button class="button primary" type="submit" data-i18n="ui.changeEmail"></button>
+            </form>
+            <!-- 已绑定的游戏账号按游戏插件分组(目前只有 EVE Online) -->
+            <section id="account-eve" class="eve-section hub-section" hidden>
+              <h3 data-i18n="ui.eveCharacters"></h3>
+              <div id="account-eve-list" class="eve-list"></div>
+              <a class="button block" href="/api/auth/eve/start?intent=bind" data-i18n="ui.eveAddCharacter"></a>
+            </section>
+            <div class="guild-danger"><button class="button" type="button" id="logout" data-i18n="ui.logout"></button></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+  <!-- 站长管理(只有站长看得到入口):与两座设置中心同一套分栏壳。打开或切分区时才拉取全服概览,关闭时清空 -->
+  <dialog id="admin-dialog">
+    <div class="modal hub-modal">
+      <div class="modal-title"><h2 class="truncate" data-i18n="ui.adminTitle" data-i18n-title="ui.adminTitle"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <div class="hub admin-hub">
+        <nav class="hub-nav" id="admin-nav" data-i18n-aria-label="ui.adminTitle">
+          <button type="button" data-section="overview"><svg aria-hidden="true"><use href="#i-signal"/></svg><span class="truncate" data-i18n="ui.adminOverview"></span></button>
+          <button type="button" data-section="infra"><svg aria-hidden="true"><use href="#i-radio"/></svg><span class="truncate" data-i18n="ui.adminInfra"></span></button>
+          <button type="button" data-section="policy"><svg aria-hidden="true"><use href="#i-gear"/></svg><span class="truncate" data-i18n="ui.adminPolicy"></span></button>
+          <button type="button" data-section="guilds"><svg aria-hidden="true"><use href="#i-users"/></svg><span class="truncate" data-i18n="ui.adminGuilds"></span></button>
+        </nav>
+        <div class="hub-body">
+          <!-- 概览与运维:统计、音频转发运行状态、在线备份(立即备份 / 下载快照)、最近运行异常 -->
+          <section class="hub-pane" data-pane="overview">
+            <div class="admin-stats" id="admin-stats"></div>
+            <div class="hub-section">
+              <h3 data-i18n="ui.adminSfu"></h3>
+              <div class="admin-kv" id="admin-sfu"></div>
+              <div class="admin-actions"><button class="button" type="button" id="admin-probe" data-i18n="ui.setupProbe"></button></div>
+              <small class="setup-probe" id="admin-probe-result" hidden></small>
+            </div>
+            <div class="hub-section">
+              <h3 data-i18n="ui.adminBackup"></h3>
+              <div class="admin-kv" id="admin-backup"></div>
+              <div class="admin-actions"><button class="button" type="button" id="admin-backup-now" data-i18n="ui.adminBackupNow"></button><a class="button" href="/api/admin/backup-download" download data-i18n="ui.adminBackupDownload"></a></div>
+            </div>
+            <div class="hub-section">
+              <h3 data-i18n="ui.adminErrors"></h3>
+              <div id="admin-errors" class="ban-list"></div>
+            </div>
+          </section>
+          <!-- 网络与发信:SMTP 与 TURN 中继热配置(密码、密钥不回显,留空不改);面板配置生效时可一键恢复环境变量 -->
+          <section class="hub-pane" data-pane="infra" hidden>
+            <div class="hub-section">
+              <div class="admin-head"><h3 class="truncate" data-i18n="ui.adminSmtp"></h3><span class="badge" id="admin-smtp-badge"></span></div>
+              <div class="admin-presets" id="admin-smtp-presets"><small data-i18n="ui.adminPresets"></small><button class="chip" type="button" data-smtp-preset="smtp.qq.com" data-preset-lang="zh-CN" data-i18n="ui.adminPresetQq"></button><button class="chip" type="button" data-smtp-preset="smtp.163.com" data-preset-lang="zh-CN" data-i18n="ui.adminPreset163"></button><button class="chip" type="button" data-smtp-preset="smtp.gmail.com" data-preset-lang="en">Gmail</button><button class="chip" type="button" data-smtp-preset="smtp.zoho.com" data-preset-lang="en">Zoho Mail</button><button class="chip" type="button" data-smtp-preset="smtp.resend.com">Resend</button></div>
+              <form id="admin-smtp-config" class="hub-form">
+                <div class="hub-pair">
+                  <label><span data-i18n="ui.adminSmtpHost"></span><input name="host" required maxlength="120" pattern="[A-Za-z0-9.:\-]+" autocomplete="off" spellcheck="false"></label>
+                  <label><span data-i18n="ui.adminSmtpPort"></span><input name="port" type="number" min="1" max="65535" step="1" required></label>
+                </div>
+                <div class="hub-pair">
+                  <label><span data-i18n="ui.adminSmtpSecure"></span><select name="secure"><option value="1" data-i18n="ui.adminSecureTls"></option><option value="starttls" data-i18n="ui.adminSecureStarttls"></option><option value="0" data-i18n="ui.adminSecurePlain"></option></select></label>
+                  <label><span data-i18n="ui.adminSmtpFrom"></span><input name="from" type="email" maxlength="120" autocomplete="off" spellcheck="false"></label>
+                </div>
+                <div class="hub-pair">
+                  <label><span data-i18n="ui.adminSmtpUser"></span><input name="user" maxlength="120" autocomplete="off" spellcheck="false"></label>
+                  <label><span data-i18n="ui.adminSmtpPass"></span><input name="pass" type="password" maxlength="256" autocomplete="new-password"></label>
+                </div>
+                <div class="admin-actions"><button class="button primary" type="submit" data-i18n="ui.save"></button><button class="button" type="button" id="admin-smtp-clear" data-i18n="ui.adminUseEnv" hidden></button></div>
+              </form>
+              <form id="admin-smtp-form" class="eg-join" hidden>
+                <input name="to" type="email" required maxlength="120" autocomplete="email" data-i18n-placeholder="ui.adminSmtpTo" data-i18n-aria-label="ui.adminSmtpTo">
+                <button class="button" type="submit" data-i18n="ui.adminSmtpSend"></button>
+              </form>
+            </div>
+            <form id="admin-turn-form" class="hub-section">
+              <div class="admin-head"><h3 class="truncate" data-i18n="ui.adminTurn"></h3><span class="badge" id="admin-turn-badge"></span></div>
+              <label><span data-i18n="ui.adminTurnUrls"></span><textarea name="urls" rows="3" maxlength="1800" spellcheck="false" data-i18n-placeholder="ui.adminTurnUrlsHint"></textarea></label>
+              <label><span data-i18n="ui.adminTurnSecret"></span><input name="secret" type="password" maxlength="256" autocomplete="new-password"></label>
+              <label class="inline"><input type="checkbox" name="relayOnly"><span data-i18n="ui.adminRelayOnly"></span></label>
+              <small class="admin-hint" data-i18n="ui.adminRelayOnlyHint"></small>
+              <div class="admin-actions"><button class="button primary" type="submit" data-i18n="ui.save"></button><button class="button" type="button" id="admin-turn-clear" data-i18n="ui.adminUseEnv" hidden></button></div>
+            </form>
+          </section>
+          <!-- 全服策略:站点名称、普通用户建社区、每人上限、邮箱验证 -->
+          <section class="hub-pane" data-pane="policy" hidden>
+            <form id="admin-system-form" class="hub-form">
+              <label><span data-i18n="ui.adminSiteName"></span><input name="siteName" maxlength="28" autocomplete="off"></label>
+              <small class="admin-hint" data-i18n="ui.adminSiteNameHint"></small>
+              <label><span data-i18n="ui.adminBaseDomain"></span><input name="baseDomain" maxlength="253" autocomplete="off" spellcheck="false" placeholder="ab.com"></label>
+              <small class="admin-hint" data-i18n="ui.adminBaseDomainHint"></small>
+              <small class="admin-hint" id="admin-domain-env" hidden></small>
+              <label class="inline"><input type="checkbox" name="allowGuildSlug"><span data-i18n="ui.adminAllowSlug"></span></label>
+              <label class="inline"><input type="checkbox" name="allowUserCreateGuild"><span data-i18n="ui.adminAllowCreate"></span></label>
+              <small class="admin-hint" id="admin-create-env" data-i18n="ui.adminCreateEnv" hidden></small>
+              <label><span data-i18n="ui.adminMaxGuilds"></span><input name="maxGuildsPerUser" type="number" min="1" max="20" step="1" required></label>
+              <label class="inline"><input type="checkbox" name="requireEmailVerify"><span data-i18n="ui.adminEmailVerify"></span></label>
+              <small class="admin-hint" data-i18n="ui.adminEmailVerifyHint"></small>
+              <small class="admin-hint" id="admin-verify-hint" hidden></small>
+              <button class="button primary" type="submit" data-i18n="ui.save"></button>
+            </form>
+          </section>
+          <section class="hub-pane" data-pane="guilds" hidden>
+            <div id="admin-guild-list" class="ban-list"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </dialog>
+  <!-- 站长移交紫马:选该社区的一名成员成为频道所有者,提交前再走一次危险确认 -->
+  <dialog id="admin-transfer-dialog">
+    <form id="admin-transfer-form" class="modal">
+      <div class="modal-title"><h2 class="truncate" data-i18n="ui.adminTransferTitle"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <p id="admin-transfer-info"></p>
+      <label><span data-i18n="ui.adminTransferTo"></span><select name="member" required></select></label>
+      <button class="button primary block" type="submit" data-i18n="ui.adminTransferSubmit"></button>
+    </form>
+  </dialog>
+  <!-- 站长设置社区的专属域名前缀与独立门户,实时预览最终网址 -->
+  <dialog id="admin-domain-dialog">
+    <form id="admin-domain-form" class="modal">
+      <div class="modal-title"><h2 class="truncate" data-i18n="ui.adminDomainTitle"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <p id="admin-domain-info" class="truncate"></p>
+      <label><span data-i18n="ui.guildSlug"></span><input name="slug" maxlength="24" autocomplete="off" spellcheck="false"></label>
+      <small class="admin-hint" data-i18n="ui.guildSlugHint"></small>
+      <label><span data-i18n="ui.guildUrl"></span><input id="admin-domain-url" readonly></label>
+      <label class="inline"><input type="checkbox" name="standalone"><span data-i18n="ui.standalone"></span></label>
+      <small class="admin-hint" data-i18n="ui.standaloneHint"></small>
+      <button class="button primary block" type="submit" data-i18n="ui.save"></button>
+    </form>
+  </dialog>
+  <div class="notice" id="notice" role="status" popover="manual" hidden></div>
+  <div class="context-menu" id="context-menu" role="menu" hidden></div>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+  <!-- 个人资料卡 -->
+  <div class="profile-card" id="profile-card" role="dialog" data-i18n-aria-label="ui.profile" hidden></div>
+  <dialog id="profile-dialog">
+    <form id="profile-form" class="modal">
+      <div class="modal-title"><h2 data-i18n="ui.editProfile"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <div class="avatar-edit"><span id="avatar-preview" class="avatar big"></span><label class="button"><span data-i18n="ui.changeAvatar"></span><input type="file" id="avatar-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden></label><small data-i18n="ui.imageHint"></small></div>
+      <label><span data-i18n="ui.nickname"></span><input name="name" maxlength="128" required></label>
+      <label><span data-i18n="ui.bio"></span><textarea name="bio" maxlength="120" rows="3" data-i18n-placeholder="ui.bioHint"></textarea></label>
+      <label><span data-i18n="ui.tags"></span><input name="tags" maxlength="60" data-i18n-placeholder="ui.tagsHint"></label>
+      <fieldset class="swatches" id="name-colors"><legend data-i18n="ui.nameColor"></legend></fieldset>
+      <button class="button primary block" type="submit" data-i18n="ui.save"></button>
+    </form>
+  </dialog>
+
+  <!-- 登录窗口:未登录时覆盖整个界面 -->
+  <div class="auth" id="auth" hidden>
+    <div class="auth-card">
+      <div class="auth-brand"><span class="logo" id="auth-logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div><strong id="auth-guild"></strong><small data-i18n="ui.guildVoice"></small></div><button class="lang-switch" type="button" data-lang-toggle></button></div>
+      <div class="auth-tabs" role="tablist">
+        <button type="button" role="tab" data-auth-tab="login" aria-selected="true" data-i18n="ui.login"></button>
+        <button type="button" role="tab" data-auth-tab="register" aria-selected="false" data-i18n="ui.register"></button>
+      </div>
+      <form id="login-form" class="auth-form" data-auth-panel="login">
+        <label><span data-i18n="ui.username"></span><input name="username" autocomplete="username" required maxlength="20"></label>
+        <label><span data-i18n="ui.password"></span><input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+        <label class="inline"><input type="checkbox" name="remember" checked><span data-i18n="ui.rememberMe"></span></label>
+        <button class="button primary block" type="submit" data-i18n="ui.login"></button>
+        <a class="button block eve-login" href="/api/auth/eve/start?intent=login" hidden data-i18n="ui.eveLogin"></a>
+        <p class="auth-links"><button class="text-button" type="button" data-auth-tab="reset" id="reset-open" data-i18n="ui.forgotPassword" hidden></button><button class="text-button" type="button" data-auth-tab="recover" data-i18n="ui.ownerRecovery"></button></p>
+      </form>
+      <!-- 忘记密码:邮箱验证开启时才有入口;凭已绑邮箱的验证码重设密码并登录(频道所有者另有恢复码,不受影响) -->
+      <form id="reset-form" class="auth-form" data-auth-panel="reset" hidden>
+        <p data-i18n="ui.resetHelp"></p>
+        <label><span data-i18n="ui.email"></span><span class="eg-join"><input name="email" type="email" required maxlength="120" autocomplete="email"><button class="button" type="button" id="reset-code-send" data-i18n="ui.emailCodeSend"></button></span></label>
+        <label><span data-i18n="ui.emailCode"></span><input name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" data-i18n-placeholder="ui.emailCodeHint"></label>
+        <label><span data-i18n="ui.newPassword"></span><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+        <label><span data-i18n="ui.confirmPassword"></span><input name="confirm" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+        <button class="button primary block" type="submit" data-i18n="ui.resetLogin"></button>
+        <button class="text-button" type="button" data-auth-tab="login" data-i18n="ui.backToLogin"></button>
+      </form>
+      <form id="register-form" class="auth-form" data-auth-panel="register" hidden>
+        <p class="auth-note" id="register-note"><span data-i18n="ui.registerNote"></span> <button class="text-button" type="button" data-auth-tab="login" data-i18n="ui.haveAccount"></button></p>
+        <label><span data-i18n="ui.inviteCode"></span><input name="invite" required maxlength="128" autocomplete="off" data-i18n-placeholder="ui.inviteHint"></label>
+        <label><span data-i18n="ui.username"></span><input name="username" required pattern="[a-z0-9_]{3,20}" maxlength="20" autocomplete="username" data-i18n-placeholder="ui.usernameHint"></label>
+        <label><span data-i18n="ui.nickname"></span><input name="name" maxlength="128" autocomplete="nickname" data-i18n-placeholder="ui.nicknameHint"></label>
+        <label><span data-i18n="ui.password"></span><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+        <label><span data-i18n="ui.confirmPassword"></span><input name="confirm" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+        <!-- 注册邮箱验证:站长开启且服务器配好发信时才显示;关着时整块隐藏、输入框禁用,提交的数据与原来一致 -->
+        <label id="register-email" hidden><span data-i18n="ui.email"></span><span class="eg-join"><input name="email" type="email" required maxlength="120" autocomplete="email" disabled><button class="button" type="button" id="email-code-send" data-i18n="ui.emailCodeSend"></button></span></label>
+        <label id="register-email-code" hidden><span data-i18n="ui.emailCode"></span><input name="emailCode" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" disabled data-i18n-placeholder="ui.emailCodeHint"></label>
+        <button class="button primary block" type="submit" data-i18n="ui.join"></button>
+        <a class="button block eve-login" href="/api/auth/eve/start?intent=login" hidden data-i18n="ui.eveLogin"></a>
+      </form>
+      <form id="recover-form" class="auth-form" data-auth-panel="recover" hidden>
+        <p data-i18n="ui.recoveryHelp"></p>
+        <label><span data-i18n="ui.recoveryCode"></span><input name="code" type="password" required maxlength="256" autocomplete="off"></label>
+        <label><span data-i18n="ui.newPassword"></span><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+        <button class="button primary block" type="submit" data-i18n="ui.resetLogin"></button>
+        <button class="text-button" type="button" data-auth-tab="login" data-i18n="ui.backToLogin"></button>
+      </form>
+      <form id="temp-form" class="auth-form" data-auth-panel="temp" hidden>
+        <p class="temp-target" id="temp-target"></p>
+        <label><span data-i18n="ui.nickname"></span><input name="name" required maxlength="128" autocomplete="nickname" data-i18n-placeholder="ui.tempNameHint"></label>
+        <button class="button primary block" type="submit" data-i18n="ui.tempJoin"></button>
+        <small class="admin-hint" data-i18n="ui.tempNote"></small>
+      </form>
+      <div class="auth-hub" id="auth-hub" hidden></div>
+      <footer><small><b data-i18n="product.name"></b> · <span data-i18n="product.tagline"></span></small></footer>
+    </div>
+  </div>
+  <!-- 首次开服向导:全新空库且未登录时代替登录窗口盖住界面;4 步 + 完成页,步骤条可点回已走过的步骤 -->
+  <div class="auth setup" id="setup" hidden>
+    <div class="auth-card setup-card">
+      <div class="auth-brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div><strong data-i18n="ui.setupTitle"></strong><small data-i18n="ui.setupSubtitle"></small></div><button class="lang-switch" type="button" data-lang-toggle></button></div>
+      <ol class="setup-steps" id="setup-steps">
+        <li><button type="button" data-setup-go="1"><b>1</b><span class="truncate" data-i18n="ui.setupStepCheck"></span></button></li>
+        <li><button type="button" data-setup-go="2"><b>2</b><span class="truncate" data-i18n="ui.setupStepAdmin"></span></button></li>
+        <li><button type="button" data-setup-go="3"><b>3</b><span class="truncate" data-i18n="ui.setupStepSite"></span></button></li>
+        <li><button type="button" data-setup-go="4"><b>4</b><span class="truncate" data-i18n="ui.setupStepMail"></span></button></li>
+      </ol>
+      <form id="setup-form" class="auth-form setup-form" novalidate>
+        <section class="setup-panel" data-setup-panel="1">
+          <p class="setup-key-ok" id="setup-key-ok" hidden><svg aria-hidden="true"><use href="#i-check"/></svg><span data-i18n="ui.setupKeyOk"></span></p>
+          <label id="setup-key-field"><span data-i18n="ui.setupKey"></span><input name="token" type="password" maxlength="256" autocomplete="off" spellcheck="false" data-i18n-placeholder="ui.setupKeyHint"></label>
+          <div class="setup-checks" id="setup-checks"></div>
+          <div class="setup-actions"><button class="button primary" type="button" data-setup-next data-i18n="ui.setupNext"></button></div>
+        </section>
+        <section class="setup-panel" data-setup-panel="2" hidden>
+          <small class="admin-hint" data-i18n="ui.setupAdminHint"></small>
+          <div class="hub-pair">
+            <label><span data-i18n="ui.username"></span><input name="username" required pattern="[a-z0-9_]{3,20}" maxlength="20" autocomplete="username" data-i18n-placeholder="ui.usernameHint"></label>
+            <label><span data-i18n="ui.nickname"></span><input name="name" maxlength="128" autocomplete="nickname" data-i18n-placeholder="ui.nicknameHint"></label>
+          </div>
+          <label><span data-i18n="ui.password"></span><input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><small class="setup-hint" id="setup-strength"></small></label>
+          <label><span data-i18n="ui.confirmPassword"></span><input name="confirm" type="password" required minlength="8" maxlength="128" autocomplete="new-password"><small class="setup-hint" id="setup-match"></small></label>
+          <label><span data-i18n="ui.setupEmail"></span><input name="email" type="email" maxlength="120" autocomplete="email"></label>
+          <div class="setup-actions"><button class="button" type="button" data-setup-back data-i18n="ui.setupBack"></button><button class="button primary" type="button" data-setup-next data-i18n="ui.setupNext"></button></div>
+        </section>
+        <section class="setup-panel" data-setup-panel="3" hidden>
+          <label><span data-i18n="ui.setupSiteName"></span><input name="siteName" maxlength="28" autocomplete="off"></label>
+          <small class="admin-hint" data-i18n="ui.adminSiteNameHint"></small>
+          <fieldset class="seg setup-mode">
+            <label><input type="radio" name="mode" value="guild" checked><span class="truncate" data-i18n="ui.setupModeGuild"></span></label>
+            <label><input type="radio" name="mode" value="solo"><span class="truncate" data-i18n="ui.setupModeSolo"></span></label>
+          </fieldset>
+          <div class="setup-guild" id="setup-guild">
+            <div class="setup-preview" id="setup-preview"><span class="admin-face"></span><div><strong class="truncate"></strong><small class="truncate"></small></div></div>
+            <label><span data-i18n="ui.setupGuildName"></span><input name="guildName" maxlength="28" autocomplete="off"></label>
+            <fieldset class="setup-terms" id="setup-terms"><legend data-i18n="ui.setupTerm"></legend></fieldset>
+            <fieldset class="swatches"><legend data-i18n="ui.setupAccent"></legend><div class="accent-row" id="setup-accent"></div></fieldset>
+            <label class="inline"><input type="checkbox" name="publicJoin"><span data-i18n="ui.setupPublicJoin"></span></label>
+          </div>
+          <div class="setup-solo" id="setup-solo" hidden>
+            <small class="admin-hint" data-i18n="ui.setupSoloHint"></small>
+            <label class="inline"><input type="checkbox" name="allowUserCreateGuild" checked><span data-i18n="ui.setupAllowCreate"></span></label>
+          </div>
+          <div class="setup-actions"><button class="button" type="button" data-setup-back data-i18n="ui.setupBack"></button><button class="button primary" type="button" data-setup-next data-i18n="ui.setupNext"></button></div>
+        </section>
+        <section class="setup-panel" data-setup-panel="4" hidden>
+          <label class="inline"><input type="checkbox" name="smtpOn"><span data-i18n="ui.setupSmtpToggle"></span></label>
+          <small class="admin-hint" data-i18n="ui.setupSmtpHint"></small>
+          <div class="setup-smtp" id="setup-smtp" hidden>
+            <div class="admin-presets" id="setup-smtp-presets"><small data-i18n="ui.adminPresets"></small><button class="chip" type="button" data-smtp-preset="smtp.qq.com" data-preset-lang="zh-CN" data-i18n="ui.adminPresetQq"></button><button class="chip" type="button" data-smtp-preset="smtp.163.com" data-preset-lang="zh-CN" data-i18n="ui.adminPreset163"></button><button class="chip" type="button" data-smtp-preset="smtp.gmail.com" data-preset-lang="en">Gmail</button><button class="chip" type="button" data-smtp-preset="smtp.zoho.com" data-preset-lang="en">Zoho Mail</button><button class="chip" type="button" data-smtp-preset="smtp.resend.com">Resend</button></div>
+            <div class="hub-pair">
+              <label><span data-i18n="ui.adminSmtpHost"></span><input name="host" maxlength="120" pattern="[A-Za-z0-9.:\-]+" autocomplete="off" spellcheck="false"></label>
+              <label><span data-i18n="ui.adminSmtpPort"></span><input name="port" type="number" min="1" max="65535" step="1" value="465"></label>
+            </div>
+            <div class="hub-pair">
+              <label><span data-i18n="ui.adminSmtpSecure"></span><select name="secure"><option value="1" data-i18n="ui.adminSecureTls"></option><option value="starttls" data-i18n="ui.adminSecureStarttls"></option><option value="0" data-i18n="ui.adminSecurePlain"></option></select></label>
+              <label><span data-i18n="ui.adminSmtpFrom"></span><input name="from" type="email" maxlength="120" autocomplete="off" spellcheck="false"></label>
+            </div>
+            <div class="hub-pair">
+              <label><span data-i18n="ui.adminSmtpUser"></span><input name="user" maxlength="120" autocomplete="off" spellcheck="false"></label>
+              <label><span data-i18n="ui.adminSmtpPass"></span><input name="pass" type="password" maxlength="256" autocomplete="new-password"></label>
+            </div>
+          </div>
+          <div class="setup-actions"><button class="button" type="button" data-setup-back data-i18n="ui.setupBack"></button><button class="button" type="submit" value="skip" data-i18n="ui.setupSkip"></button><button class="button primary" type="submit" value="save" data-i18n="ui.setupFinish"></button></div>
+        </section>
+      </form>
+      <!-- 完成页:建了社区给邀请链接与频道号;纯站长给「打开站长管理」 -->
+      <section class="auth-form setup-done" id="setup-done" hidden>
+        <h2 class="setup-done-title"><svg aria-hidden="true"><use href="#i-check"/></svg><span data-i18n="ui.setupDoneTitle"></span></h2>
+        <div class="setup-done-guild" id="setup-done-guild">
+          <label><span data-i18n="ui.setupInvite"></span><span class="eg-join"><input id="setup-invite" readonly><button class="button" type="button" data-setup-copy="setup-invite" data-i18n="ui.copy"></button></span></label>
+          <label><span data-i18n="ui.setupNumber"></span><span class="eg-join"><input id="setup-number" readonly><button class="button" type="button" data-setup-copy="setup-number" data-i18n="ui.copy"></button></span></label>
+          <small class="admin-hint" data-i18n="ui.setupRecovery"></small>
+          <button class="button primary block" type="button" id="setup-enter" data-i18n="ui.setupEnter"></button>
+        </div>
+        <div class="setup-done-solo" id="setup-done-solo" hidden>
+          <p data-i18n="ui.setupSoloDone"></p>
+          <small class="admin-hint" data-i18n="ui.setupRecovery"></small>
+          <button class="button primary block" type="button" id="setup-admin" data-i18n="ui.setupOpenAdmin"></button>
+          <button class="button block" type="button" id="setup-plain" data-i18n="ui.setupEnterPlain"></button>
+        </div>
+      </section>
+      <footer><small><b data-i18n="product.name"></b> · <span data-i18n="product.tagline"></span></small></footer>
+    </div>
+  </div>
+  <div id="react-picker" class="react-picker" role="menu" hidden></div>
+  <dialog id="image-dialog" class="image-dialog"><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button><img alt=""></dialog>
+  <dialog id="alerts-dialog">
+    <div class="modal alerts-modal">
+      <div class="modal-title"><h2 data-i18n="ui.alerts"></h2><button id="alert-new" class="button primary" type="button" data-i18n="ui.alertNew" hidden></button><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <form id="alert-form" class="alert-form" hidden>
+        <label><span data-i18n="ui.alertTitle"></span><input name="title" maxlength="40" required></label>
+        <div class="alert-row">
+          <label><span data-i18n="ui.alertRoom"></span><select name="room" required></select></label>
+          <label><span data-i18n="ui.alertStart"></span><input name="startAt" type="datetime-local"></label>
+        </div>
+        <label><span data-i18n="ui.alertNote"></span><textarea name="note" maxlength="200" rows="2"></textarea></label>
+        <div class="alert-row">
+          <label><span data-i18n="ui.alertScope"></span><select name="scope"></select></label>
+          <div class="alert-checks">
+            <label class="inline"><input type="checkbox" name="urgent"><span data-i18n="ui.alertUrgent"></span></label>
+            <label class="inline" id="alert-external"><input type="checkbox" name="external"><span data-i18n="ui.alertExternal"></span></label>
+          </div>
+        </div>
+        <fieldset id="alert-pick" class="alert-pick"></fieldset>
+        <div class="alert-form-actions"><button class="button" type="button" id="alert-cancel" data-i18n="ui.cancel"></button><button class="button primary" type="submit" data-i18n="ui.alertPublish"></button></div>
+      </form>
+      <div id="alert-list" class="alert-list"></div>
+      <button class="text-button alerts-webhooks" type="button" id="alerts-webhooks" data-i18n="ui.webhooksConfig" hidden></button>
+    </div>
+  </dialog>
+  <dialog id="channel-dialog">
+    <form id="channel-form" class="modal">
+      <div class="modal-title"><h2 data-i18n="ui.newVoiceChannel"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <label><span data-i18n="ui.channelName"></span><input name="name" required maxlength="24"></label>
+      <label><span data-i18n="ui.location"></span><select name="parent"></select></label>
+      <label><span data-i18n="ui.description"></span><input name="description" maxlength="80"></label>
+      <label><span data-i18n="ui.channelAccess"></span><select name="minRole"></select></label>
+      <fieldset class="checks" data-room-groups hidden></fieldset>
+      <label class="inline"><input type="checkbox" name="hidden"><span data-i18n="ui.hideRoom"></span></label>
+      <button class="button primary block" type="submit" data-i18n="ui.createChannel"></button>
+    </form>
+  </dialog>
+  <dialog id="role-dialog">
+    <form id="role-form" class="modal">
+      <div class="modal-title"><h2 data-i18n="ui.changeRole"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <p id="role-subject"></p>
+      <input type="hidden" name="member">
+      <label><span data-i18n="ui.newRole"></span><select name="role" required></select></label>
+      <label id="scope-field" hidden><span data-i18n="ui.scope"></span><select name="scope"></select></label>
+      <button class="button primary block" type="submit" data-i18n="ui.confirmRole"></button>
+    </form>
+  </dialog>
+  <dialog id="member-groups-dialog">
+    <form id="member-groups-form" class="modal">
+      <div class="modal-title"><h2 data-i18n="ui.memberGroups"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <p id="member-groups-subject" class="truncate"></p>
+      <input type="hidden" name="member">
+      <fieldset class="checks" id="member-groups-picks"></fieldset>
+      <small data-i18n="ui.memberGroupsHint"></small>
+      <button class="button primary block" type="submit" data-i18n="ui.save"></button>
+    </form>
+  </dialog>
+  <dialog id="guild-add-dialog">
+    <div class="modal">
+      <div class="modal-title"><h2 data-i18n="ui.guildAddTitle"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <div class="auth-tabs guild-add-tabs" role="tablist" id="guild-add-tabs">
+        <button type="button" role="tab" data-guild-tab="join" aria-selected="true" data-i18n="ui.guildJoin"></button>
+        <button type="button" role="tab" data-guild-tab="create" aria-selected="false" data-i18n="ui.guildCreate"></button>
+      </div>
+      <form id="guild-join-form" class="guild-add-form" data-guild-panel="join">
+        <label><span data-i18n="ui.guildJoinCode"></span><input name="code" required maxlength="300" autocomplete="off" data-i18n-placeholder="ui.guildJoinPlaceholder"></label>
+        <small data-i18n="ui.guildJoinHint"></small>
+        <button class="button primary block" type="submit" data-i18n="ui.guildJoin"></button>
+      </form>
+      <!-- 发现公开社区:与零社区引导页共用同一套搜索与渲染 -->
+      <div class="guild-discover" id="guild-discover" data-guild-panel="join">
+        <h3 data-i18n="ui.discoverTitle"></h3>
+        <input type="search" maxlength="40" autocomplete="off" data-i18n-placeholder="ui.discoverPlaceholder" data-i18n-aria-label="ui.discoverPlaceholder">
+        <div class="discover-list"></div>
+      </div>
+      <form id="guild-create-form" class="guild-add-form" data-guild-panel="create" hidden>
+        <label><span data-i18n="ui.newGuildName"></span><input name="name" maxlength="28" required></label>
+        <label><span data-i18n="ui.newGuildIntro"></span><textarea name="intro" maxlength="500" rows="3"></textarea></label>
+        <label><span data-i18n="ui.newGuildLang"></span><select name="lang"><option value="zh-CN" data-i18n="ui.chinese"></option><option value="en" data-i18n="ui.english"></option></select></label>
+        <fieldset class="swatches"><legend data-i18n="ui.newGuildAccent"></legend><div class="accent-row" id="guild-create-accent"></div></fieldset>
+        <button class="button primary block" type="submit" data-i18n="ui.guildCreate"></button>
+      </form>
+    </div>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-text">
+    <form class="modal" method="dialog">
+      <div class="modal-title"><h2 data-i18n="ui.confirmTitle"></h2><button class="ghost-icon close" type="button" data-i18n-aria-label="ui.close"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>
+      <p id="confirm-text"></p>
+      <input name="value" maxlength="80" aria-labelledby="confirm-text" hidden>
+      <div class="dialog-actions"><button class="button close" type="button" data-i18n="ui.cancel"></button><button id="confirm-ok" class="button primary" type="submit" value="ok" autofocus data-i18n="ui.confirm"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>

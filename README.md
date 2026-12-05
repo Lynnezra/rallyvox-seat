@@ -63,6 +63,10 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | 悬浮窗 / OBS 叠加页的名字 | 同步来的显示名已含角色名（如「军团-昵称丨角色名」）时，叠加页只显示这一个名字，不再接「/ [缩写] 角色名」——那一段是重复内容，会把一行撑得很长（`.ov-row` 是 `max-content`），浮窗里冒出横向滚动条。昵称不含角色名时仍是上游的「[缩写] 角色名 / 昵称」。另给浮窗加一小段布局补丁（单列 `minmax(0,1fr)` + 行 `border-box`）：名字再长也只会显示省略号，不会撑出横向滚动条（真浏览器对比过：上游窗口一窄就会出，补丁后不会；内容不变的行与上游外观一致）。无开关，纯前端（`overlay-view.js`），主界面不变 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
 | `POST /api/v1/members/password` | 外部系统替成员设置登录用户名 / 密码（`members:write`）：`{"memberId":…,"password":…,"username":…}`（也可用 `provider` + `externalId` 找人）。密码 8–128 位；用户名 3–20 位小写字母 / 数字 / 下划线，账号已有用户名时可不传（沿用），被别人占用回 409 `err.usernameTaken`。成员忘了密码也能设（不要旧密码、不要邮箱，外部系统已确认过身份）；设好后该成员**所有登录会话作废**（其他设备被登出，正在进行的语音连接断开）。**OW / VP / MA 一律 403 `err.botProtectedRole`**（与激活链接同一道保护：令牌泄露不能借此接管管理层账号），跨社区共用的账号、临时访客也不可；同一成员每分钟最多 5 次（429）；口令只在请求里出现、响应不回显、日志不记（只记 `log.botSetPassword`）。`GET /api/v1/members` 与 sync 返回的成员多出 `username` / `hasPassword`（不含哈希） |
+| `BOT_MANAGE_PROTECTED=1` | SeAT 全权管理 OW / VP / MA 与所有人的密码（默认关）。开关打开 **且** 令牌有 `members:admin` 时：给 OW / VP / MA 设密码（记 `log.botSetPasswordProtected` 并通知在线管理层，站长与跨社区共用账号仍 403 `err.botCrossGuild`）；`sync` / `sync-batch` 在该条显式带 `manageProtected:true` 时任命 / 撤换 VP 与 MA（`vp` 仍受每社区最多 3 位上限 `err.vpLimit`，`owner` 在 sync 里始终不变、传 `owner` 仍 400）；`POST /api/v1/guild/owner` 任命 OW。开关关着时全部与上游逐字节一致：设密码仍 403 `err.botProtectedRole`、sync 不改受保护身份（`protected:true` 照旧、`vp`/`ma` 仍 400、`manageProtected` 被忽略）、`guild/owner` 403 `err.botManageProtectedOff` |
+| `EXTERNAL_PASSWORD_ONLY=1` | 绑定了外部身份（SeAT 同步来的）的账号，RallyVox 自己的改用户名 / 改密码 / 绑定或更换邮箱 / 邮箱找回密码一律拒绝（改密类 403 `err.externalManaged`；邮箱找回照常回 200、不发信，`reset-password` 400 `err.emailCodeInvalid`），让 SeAT 成为唯一入口。无外部身份的账号（站长、手工账号）不受影响；Bot 的 `POST /api/v1/members/password` 不受影响。前端「账号与安全」在 `externalManaged:true` 时隐藏输入项与保存按钮、显示说明，退出登录保留 |
+| `POST /api/v1/guild/owner` | 任命 OW（`BOT_MANAGE_PROTECTED=1` + `members:admin` + `members:write`）：`{"memberId":…}` 或 `{"provider","externalId"}`，可选 `expectedOwnerId`（乐观并发：不等于当前 OW → 409 `err.ownerChanged`）。语义与界面 `/api/guilds/transfer` 完全一致（新 OW 清 `scope`、原 OW 降为 `vp`、`ownerId` 更新；复用 rooms.mjs 的 `transferOwner`）；目标已是 OW → 200 `unchanged:true`（幂等，SeAT 定时对账会重复调用）；目标不存在 / 临时访客 → 400 `err.transferTarget`；每令牌每分钟最多 5 次（429 `err.attempts`）；记 `log.botTransferOwner` 并给新 OW 与原 OW 发通知 |
+| 令牌权限 `members:admin` | 新 Bot 令牌权限：只有站长或 OW 能创建带它的令牌（VP 403 `err.botScopeOwner`）；界面勾选框与中英文标签齐全（`ui.botScopeAdmin` / `app.bot.scope.members:admin`）。`GET /api/v1/meta` 多出 `ownerId`（当前 OW 成员 id，没有则 null）、`manageProtected`（开关是否开着）、`tokenScopes`（本次请求令牌自己的权限数组），方便 SeAT 判断并提示「令牌缺少 members:admin」 |
 | `CONNECTION_LOG=1` + `GET /api/v1/connections` | 连接记录：成员进入语音（WebRTC 建连）时记下成员、IP、客户端、频道。IP 与登录限流同一规则——`TRUST_PROXY=1` 时取入口节点传来的 `X-Real-IP`，否则取连接对端地址；客户端是浏览器 + 系统（从 User-Agent 解析），桌面客户端由前端在请求头 `X-RallyVox-Client: desktop` 里自报。同一人、同 IP、同客户端 10 分钟内的重连只记一次。留存：内存里最近 5000 条 + 数据目录下的 `connections.jsonl`（超过 8 MB 轮转一次、只留上一份），**不进数据库、不进状态快照**。读取：① `GET /api/v1/connections?since=<ms>&limit=&member=<成员 id>`（`audit:read`，旧→新，带 `since` 取更新的最旧 N 条便于增量归档，不带取最新 N 条，最多 500；`enabled=false` 表示服务端没开这项记录）；② `GET /api/v1/members` 在令牌有 `audit:read` 时每个成员多一个 `connection`（最近一条）；③ MA 及以上在网页的成员资料卡里看到一段「连接 IP · 客户端」折叠栏（`POST /api/member-connection`，普通成员一律 403）。默认关闭 = 与上游一致 |
 | `POST /api/v1/groups` | 创建 / 改名权限组（`members:write`）：`{"names":["组名",…]}` 批量创建（已有同名组不重复建、原样返回）、`{"name":…}`、`{"rename":<组 id>,"name":…}`。名字最长 20 字、不分大小写不能重名、每社区最多 100 个；不开放删除（组可能仍被频道规则引用）。让外部系统把自己的分组（如 SeAT 小队）镜像成权限组，不用在网页里一个个手建 |
 | `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），见下表；`GET /api/v1/meta` 的频道多出对应字段 |
@@ -115,6 +119,8 @@ EVE_BIND_LOCKED=1
 BOT_API_LOCAL_ONLY=1
 NAME_LOCKED=1
 CONNECTION_LOG=1       # 记录进入语音时的 IP 与客户端（默认关）；IP 取自入口节点的 X-Real-IP，需同时 TRUST_PROXY=1
+# BOT_MANAGE_PROTECTED=1  # SeAT 全权管理 OW / VP / MA 与密码（默认关；需令牌有 members:admin，只有站长/OW 能发这种令牌）
+# EXTERNAL_PASSWORD_ONLY=1  # 有外部身份的账号只能由 SeAT 改用户名/密码/邮箱（默认关）
 # MEMBER_MAX=500        # 成员数上限：不设 = 500；0 = 不限
 SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
 ```
@@ -131,6 +137,8 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./member-max.sh                                          # MEMBER_MAX（只能对一次性的空社区实例跑，会灌几百个假成员；EXPECT_MAX=50|unlimited|500，见脚本头）
 ./local-only.sh                                          # BOT_API_LOCAL_ONLY：直连放行、带反代头 403（含无令牌 / 错令牌也是 403 不是 401）
 ./password.sh                                            # Bot 设置密码：校验 / 设置并登录 / 旧会话与旧口令作废 / 用户名冲突 / OW·VP·MA 不可 / 限流 / 日志与响应里没有口令
+./protected-off.sh                                       # 默认环境（全关）回归：给 OW·VP·MA 设密码仍 403 err.botProtectedRole、sync 不改受保护身份、guild/owner 403 err.botManageProtectedOff、外部账号照常能改密码、members:admin 令牌 VP 失败站长成功
+./protected.sh                                           # 全开（BOT_MANAGE_PROTECTED=1 EXTERNAL_PASSWORD_ONLY=1）：令牌权限、给 VP·MA·非站长 OW 设密码、sync 任命/撤换 VP·MA（manageProtected + vp 上限 + 批量）、POST /api/v1/guild/owner（幂等/并发/限流/日志）、外部账号锁定与手工账号不受影响
 ./connections.sh                                         # 连接记录：进入语音时记下 IP 与客户端、去重、增量读取、资料卡权限、状态快照里没有 IP（实例需 CONNECTION_LOG=1、TRUST_PROXY=1，SFU 开着）
 ./group-shout.sh                                         # 组内喊话：只有 CA 及以上能喊（CA 只能喊自己所在的组）；说话态只给组内成员 / MA 及以上 / 说话者本人看（含 OBS 叠加页）；停止与降级后收回
 ./overlay-view.sh                                        # 悬浮窗 / 叠加页的名字渲染（纯函数，在一次性容器里跑镜像里的文件，不需要实例）：显示名已含角色名时不再重复接一段

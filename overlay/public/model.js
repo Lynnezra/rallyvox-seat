@@ -1,5 +1,9 @@
 import { t } from './i18n.js';
 
+// [fork] EXTERNAL_PASSWORD_ONLY 的判定(纯函数,便于单测):开关开、账号绑了外部身份(SeAT 同步来的)、且不是站长账号。
+// 站长(superAdmin)即使绑了外部身份也豁免:它是整台服务器的兜底账号,Bot 又不能碰它(sharedAccount),再拦的话它就没有任何地方能改密码了
+export const externalManagedBy = (enabled, user) => Boolean(enabled && user && !user.superAdmin && (user.identities || []).length);
+
 // 身份参照 YY 马甲体系,按权限从高到低排列
 export const roles = {
   owner: { name: 'role.owner', short: 'role.owner.short', color: '#b07cff' },

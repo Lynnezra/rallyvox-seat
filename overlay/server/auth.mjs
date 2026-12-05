@@ -1,12 +1,13 @@
-// [fork] 本文件在上游 v0.6.1 基础上只改了两处（AGPL-3.0 §5 修改声明）：注册时的成员数上限 500 → memberMax（MEMBER_MAX 开关，默认 500）；
-//   把 usernamePattern / hashPassword / validPassword 三个原本私有的函数导出，供外部系统设置成员密码的 Bot 端点（POST /api/v1/members/password）复用
+// [fork] 本文件在上游 v0.6.1 基础上只改了少量几处（AGPL-3.0 §5 修改声明）：注册时的成员数上限 500 → memberMax（MEMBER_MAX 开关，默认 500）；
+//   把 usernamePattern / hashPassword / validPassword 三个原本私有的函数导出，供外部系统设置成员密码的 Bot 端点（POST /api/v1/members/password）复用；
+//   EXTERNAL_PASSWORD_ONLY=1 时，对绑定了外部身份的账号，改用户名 / 改密码 / 绑定或更换邮箱 / 邮箱找回密码一律拒绝（改密类 403 err.externalManaged，找回类照常 200 不回显、reset-password 400 err.emailCodeInvalid）
 // 账号:密码派生与校验、登录防爆破、注册(含可选的邮箱验证码)/ 登录 / 会长恢复 / 改密 / 重置密码、邀请链接、黑名单、叠加密钥
 import { randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { canEnter, canKickGuild, canSeeRoom, isGlobal } from '../public/model.js';
 import { t } from '../public/i18n.js';
-import { backupStatus, banned, closeRevokedStreams, cookieName, data, memberMax, defaultGuildId, digest, emailVerifyRequired, finishKick, guildData, guildIdsOf, guildLang, guildView, invite, limitMember, matches, needsSetup, notice, notify, origin, overlays, ownerCode, persist, persistGuild, persistUser, pickGuild, purgeTemps, logMeta, registerLimiter, reject, reply, rootCookieDomain, secure, sendSystemMail, setupToken, snapshot, startSession, streams, termParams, text, trustProxy, userById, who, withLog } from './core.mjs';
+import { backupStatus, banned, closeRevokedStreams, cookieName, data, memberMax, defaultGuildId, digest, emailVerifyRequired, externalManaged, finishKick, guildData, guildIdsOf, guildLang, guildView, invite, limitMember, matches, needsSetup, notice, notify, origin, overlays, ownerCode, persist, persistGuild, persistUser, pickGuild, purgeTemps, logMeta, registerLimiter, reject, reply, rootCookieDomain, secure, sendSystemMail, setupToken, snapshot, startSession, streams, termParams, text, trustProxy, userById, who, withLog } from './core.mjs';
 import { sfuStatus, sfuLocalOnly, voiceProbe } from './sfu.mjs';
 
 // ===== 账号:邀请注册、登录、退出、改密、会长恢复 =====
@@ -186,6 +187,7 @@ function checkCode(codes, key, value) {
 }
 // 改密补绑:已登录、还没绑邮箱的账号获取绑定验证码。每账号每分钟 3 次、同邮箱 60 秒冷却、每 IP 每小时 10 次(与注册发码共用 IP 额度)
 async function sendBindCode(req, res, input, user) {
+  if (externalManaged(user)) reject(403, 'err.externalManaged');
   if (!emailVerifyRequired()) reject(400, 'err.emailVerifyOff');
   if (user.email) reject(409, 'err.emailAlreadyBound');
   const email = validEmail(input.email);
@@ -206,6 +208,7 @@ function changeTarget(input, user) {
   return email;
 }
 async function sendChangeCode(req, res, input, user) {
+  if (externalManaged(user)) reject(403, 'err.externalManaged');
   const email = changeTarget(input, user);
   limitMember(bindSends, user.id, 60_000, 3, 'err.attempts');
   limitMember(mailCooldowns, `change:${email}`, 60_000, 1, 'err.emailCooldown');
@@ -215,6 +218,7 @@ async function sendChangeCode(req, res, input, user) {
 }
 // 凭当前密码(已设密码的账号必填)+ 新邮箱验证码换绑
 async function changeEmail(input, user, key) {
+  if (externalManaged(user)) reject(403, 'err.externalManaged');
   const email = changeTarget(input, user);
   if (user.passwordHash && !(await checkPassword(String(input.password || ''), user.passwordHash))) reject(403, 'err.oldPassword');
   const codeKey = `${user.id}:${email}`;
@@ -233,7 +237,8 @@ async function sendResetCode(req, res, input) {
   limitMember(mailCooldowns, `reset:${email}`, 60_000, 1, 'err.emailCooldown');
   limitMember(emailSends, ipOf(req), 3_600_000, 10, 'err.attempts');
   const account = data.users.find(item => item.email === email);
-  if (account) await mailCode(resetEmailCodes, email, { email, userId: account.id, name: account.username || account.name, lang: mailLang(input), kind: 'reset' });
+  // [fork] EXTERNAL_PASSWORD_ONLY=1:邮箱属于这类账号时,行为等同「邮箱没注册过」——照常回 200、不发信,不能让人探测出邮箱是否存在
+  if (account && !externalManaged(account)) await mailCode(resetEmailCodes, email, { email, userId: account.id, name: account.username || account.name, lang: mailLang(input), kind: 'reset' });
   return reply(res, 200, { ok: true, cooldown: 60 });
 }
 // 凭邮箱 + 重置码重设密码:作废全部旧会话(踢掉旧设备),签发新会话并登录
@@ -245,7 +250,8 @@ async function resetPassword(res, input, device) {
   const passwordHash = await hashPassword(password);
   // 派生期间账号可能换了邮箱、被删,或这条码已被并发的另一次请求用掉
   const current = userById(entry.userId);
-  if (!current || current.email !== email || resetEmailCodes.get(email)?.hash !== entry.hash) reject(400, 'err.emailCodeInvalid');
+  // [fork] EXTERNAL_PASSWORD_ONLY=1:这类账号不能通过邮箱找回,回「验证码无效」,不让人探测出账号状态
+  if (!current || current.email !== email || externalManaged(current) || resetEmailCodes.get(email)?.hash !== entry.hash) reject(400, 'err.emailCodeInvalid');
   const next = startSession(res, { ...current, passwordHash, sessions: [] }, input.remember, device, true);
   persist({ ...data, users: data.users.map(item => item.id === next.id ? next : item) });
   resetEmailCodes.delete(email);
@@ -392,6 +398,7 @@ async function setup(res, input, device) {
 }
 
 export async function changeAccount(actor, input, username, key) {
+  if (externalManaged(actor)) reject(403, 'err.externalManaged');
   if (!usernamePattern.test(username || '')) reject(400, 'err.username');
   if (data.users.some(item => item.username === username && item.id !== actor.id)) reject(409, 'err.usernameTaken');
   // 开启邮箱验证后,还没绑邮箱的账号改密须同时验证并绑定邮箱;已绑或没开启时不读 email / emailCode

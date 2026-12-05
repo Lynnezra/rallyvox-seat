@@ -160,7 +160,7 @@ async function handle(req, res) {
       res.setHeader('Content-Security-Policy', htmlCsp);
       res.setHeader('X-Frame-Options', 'DENY');
     }
-    const { bytes, etag } = asset === 'i18n.js' ? labeledAsset(assetFile(asset), integrations.roleLabelsSnippet(guildData(hostGuild(req)?.id || defaultGuildId())?.settings.roleNames)) : assetFile(asset);
+    const { bytes, etag } = asset === 'i18n.js' ? labeledAsset(assetFile(asset), integrations.i18nSnippet(guildData(hostGuild(req)?.id || defaultGuildId())?.settings.roleNames)) : assetFile(asset);
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, 'Permissions-Policy': 'microphone=(self), camera=()' };
     if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
     res.writeHead(200, headers);

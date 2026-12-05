@@ -1663,7 +1663,8 @@ function renderBindEmail() {
   const email = state.account?.email;
   $('#account-email').hidden = !email;
   setText($('#account-email'), email ? tr('app.account.email', { email }) : '');
-  const on = Boolean(state.emailVerify && state.account && !email);
+  // [fork] 受外部系统管理的账号(EXTERNAL_PASSWORD_ONLY)不显示补绑区块
+  const on = Boolean(state.emailVerify && state.account && !email && !state.account.externalManaged);
   const form = $('#account-form').elements;
   $('#account-bind-note').hidden = $('#account-bind-email').hidden = $('#account-bind-code').hidden = !on;
   form.email.disabled = form.emailCode.disabled = !on;
@@ -1735,14 +1736,18 @@ async function signedIn(result) {
 function fillAccount() {
   const form = $('#account-form');
   const has = state.account?.hasPassword;
+  const managed = Boolean(state.account?.externalManaged);
   $('#account-title').textContent = has ? tr('app.account.security') : tr('app.account.setup');
-  $('#account-hint').textContent = has ? tr('app.account.signInAgain') : tr('app.account.setupHint');
+  $('#account-hint').textContent = managed ? tr('app.account.externalManaged') : (has ? tr('app.account.signInAgain') : tr('app.account.setupHint'));
   form.elements.username.value = state.account?.username || '';
   // 已绑定的邮箱只读展示,没绑时按需显示补绑区块
   renderBindEmail();
   $('#old-password-field').hidden = !has;
   form.elements.oldPassword.required = Boolean(has);
   renderAccountEve();
+  // [fork] EXTERNAL_PASSWORD_ONLY=1 且账号有外部身份时:隐藏改用户名 / 改密码 / 绑邮箱的输入项与保存按钮,只留说明(退出登录按钮在表单外,保留)。
+  // 只在受管时才动:不受管的账号各输入项的显隐完全沿用上面上游的逻辑(旧密码栏看有没有密码、补绑区块看邮箱验证是否开启)
+  if (managed) for (const el of form.querySelectorAll('label, [type=submit]')) el.hidden = true;
 }
 // 退出登录:资料卡与「账号与安全」分区共用
 async function logout() {
