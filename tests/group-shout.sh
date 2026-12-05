@@ -29,8 +29,9 @@ overlay_sees() {
 
 RUN=$((RANDOM % 900 + 100)); SPKNAME="组喊话发言者$RUN"
 echo "===== 准备：两个权限组 + 七个成员 ====="
-bot POST /api/v1/groups "$(jq -n --arg a "喊话甲$RUN" --arg b "喊话乙$RUN" '{names:[$a,$b]}')"
-GA=$(printf '%s' "$BODY" | jq -r '.groups[0].id'); GB=$(printf '%s' "$BODY" | jq -r '.groups[1].id')
+bot POST /api/v1/groups "$(jq -n --arg a "喊话甲$RUN" --arg b "喊话乙$RUN" '{groups:[{name:$a},{name:$b}]}')"
+# 上游 §3.13 返回本社区的全部权限组，按名字取新建的两个的 id
+GA=$(printf '%s' "$BODY" | jq -r --arg n "喊话甲$RUN" '.groups[]|select(.name==$n)|.id'); GB=$(printf '%s' "$BODY" | jq -r --arg n "喊话乙$RUN" '.groups[]|select(.name==$n)|.id')
 onboard $((12000+RUN)) "$SPKNAME"        gsspk "gsspk$RUN" "[\"$GA\"]" ca teams   # 发言者：CA，管辖 teams，持有甲组
 onboard $((12100+RUN)) "组喊话同组成员$RUN" gsmem "gsmem$RUN" "[\"$GA\"]"           # 同组、同频道，普通成员（不能喊，能看）
 onboard $((12200+RUN)) "组喊话同组听众$RUN" gslis "gslis$RUN" "[\"$GA\"]"           # 同组、另一个频道

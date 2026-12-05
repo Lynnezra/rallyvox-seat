@@ -38,10 +38,10 @@ while IFS= read -r f; do
       cp "$f" "$dst"
       echo "$rel：上游没改"
     else
-      # 三方合并：我方=overlay、基底=旧上游、对方=新上游。
+      # 三方合并：我方=overlay、基底=旧上游、对方=新上游。git merge-file 的退出码 = 冲突处数（1..127），>127 才是真出错。
       rc=0
       git merge-file -p "$f" "$OLD/$rel" "$NEW/$rel" > "$dst" || rc=$?
-      if [ "$rc" -gt 1 ]; then
+      if [ "$rc" -gt 127 ]; then
         echo "$rel：三方合并出错（退出码 $rc）" >&2
         conflicts=$((conflicts + 1))
         continue

@@ -503,7 +503,7 @@ export const open = {
   '/api/setup/probe': ({ req, res, input }) => limit(req, null, () => {
     if (!needsSetup()) reject(409, 'err.setupDone');
     if (!setupKey(text(input.token, 256))) reject(403, 'err.setupToken');
-    return voiceProbe(res, input, `setup:${ipOf(req)}`);
+    return voiceProbe(req, res, input, `setup:${ipOf(req)}`);
   }),
 };
 

@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 # 孤儿账号（只用试验实例 + 假数据）：站长在界面里「踢出社区」（或成员自己退出）后，全局账号和它绑定的 EVE 身份还留在库里，
-# 不属于任何社区。之后外部系统（SeAT）再同步这些角色时：
-#   上游：409 err.eveBoundOther，那个人再也进不来（Bot 的 DELETE 只认本社区成员，也清不掉它）；
-#   fork 的 BOT_ADOPT_ORPHAN=1：把这个账号接回本社区（保留用户名 / 密码 / 语音统计），不再 409。
-# 用法：EXPECT=adopt    ./orphan.sh   （实例以 BOT_ADOPT_ORPHAN=1 启动）
-#       EXPECT=upstream ./orphan.sh   （未设置该开关：上游行为，409）
+# 不属于任何社区。之后外部系统（SeAT）再同步这些角色时，照上游 v0.7.0 §3.3 无条件自动接回：
+#   200 {member, created:false, reattached:true}，保留原账号 id / 用户名 / 密码 / 语音统计；没有 BOT_ADOPT_ORPHAN 开关，也没有 adopted 字段。
 # 前提：已跑过 bootstrap.sh（有 owner.jar 站长会话与 bot.token）。
 source "${1:-$(dirname "$0")}/lib.sh"
-EXPECT=${EXPECT:-adopt}
 FAIL=0
 ok()  { printf '  ✔ %s\n' "$1"; }
 bad() { printf '  ✘ %s\n' "$1"; FAIL=1; }
@@ -36,17 +32,17 @@ chk "踢出后不再是成员（Bot 的成员列表里没有）" "$(isMember orp
 
 echo "== 外部系统再同步同一批角色 =="
 bot POST /api/v1/members/sync "$(payload $A "孤儿测试$N" "$(idents $A $B1)")"
-if [ "$EXPECT" = adopt ]; then
-  chk "同步返回 201（接回）" "$CODE" 201
-  chk "接回的是原来那个账号（id 不变）" "$(printf '%s' "$BODY" | jq -r '.member.id')" "$(cat "$W/orph1.id")"
-  chk "已重新成为成员" "$(isMember orph1)" 1
-  call orph1b POST /api/login "$(jq -n --arg u "orph1_$N" --arg p "$PASS" '{username:$u,password:$p}')"; chk "原用户名密码仍可登录" "$CODE" 200
-  call orph1b GET /api/state; chk "登录后看到的身份" "$(printf '%s' "$BODY" | jq -r '.member.role')" member
-  bot POST /api/v1/members/sync "$(payload $A "孤儿测试$N" "$(idents $A $B1)")"; chk "再同步一次（已是成员）：200 不重复建" "$CODE" 200
-else
-  chk "上游行为：409" "$CODE" 409
-  chk "错误码" "$(printf '%s' "$BODY" | jq -r '.code')" err.eveBoundOther
-fi
+chk "同步返回 200（接回）" "$CODE" 200
+chk "reattached=true" "$(printf '%s' "$BODY" | jq -r '.reattached')" true
+chk "created=false" "$(printf '%s' "$BODY" | jq -r '.created')" false
+chk "没有 adopted 字段" "$(printf '%s' "$BODY" | jq -r 'has("adopted")')" false
+chk "接回的是原来那个账号（id 不变）" "$(printf '%s' "$BODY" | jq -r '.member.id')" "$(cat "$W/orph1.id")"
+chk "已重新成为成员" "$(isMember orph1)" 1
+call orph1b POST /api/login "$(jq -n --arg u "orph1_$N" --arg p "$PASS" '{username:$u,password:$p}')"; chk "原用户名密码仍可登录" "$CODE" 200
+call orph1b GET /api/state; chk "登录后看到的身份" "$(printf '%s' "$BODY" | jq -r '.member.role')" member
+bot POST /api/v1/members/sync "$(payload $A "孤儿测试$N" "$(idents $A $B1)")"; chk "再同步一次（已是成员）：200 不重复建" "$CODE" 200
+chk "再同步不报 reattached" "$(printf '%s' "$BODY" | jq -r '.reattached // "无"')" "无"
+chk "再同步 created=false" "$(printf '%s' "$BODY" | jq -r '.created')" false
 
 echo "== 两个不同的孤儿账号同时占着载荷里的角色：不能含糊接回，仍 409 =="
 onboard $C $C2 "孤儿甲$N" orph2 "orph2_$N" >/dev/null; kick orph2

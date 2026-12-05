@@ -13,7 +13,7 @@ onboard() { local ext=$1 nm=$2 jar=$3 user=$4 groups=$5 role=${6:-member} scope=
   # 用 seat12 的「设置密码」接口给成员设好用户名和密码（实例开着 EXTERNAL_PASSWORD_ONLY 时，成员自己不能在 RallyVox 里设）
   bot POST /api/v1/members/password "$(jq -n --arg m "$id" --arg u "$user" '{memberId:$m,username:$u,password:"Member-Pass-2026!"}')"
   [ "$CODE" = 200 ] || echo "给 $user 设密码失败：HTTP $CODE"; }
-bot POST /api/v1/groups "$(jq -n --arg a "$GN" '{names:[$a]}')"; GA=$(printf '%s' "$BODY" | jq -r '.groups[0].id')
+bot POST /api/v1/groups "$(jq -n --arg a "$GN" '{groups:[{name:$a}]}')"; GA=$(printf '%s' "$BODY" | jq -r --arg n "$GN" '.groups[]|select(.name==$n)|.id')
 onboard $((14000+RUN)) "声音发言者$RUN" ea "ea$RUN" "[\"$GA\"]" ca teams
 onboard $((14100+RUN)) "声音听众$RUN"   eb "eb$RUN" "[\"$GA\"]"
 onboard $((14200+RUN)) "声音路人$RUN"   ec "ec$RUN" '[]'

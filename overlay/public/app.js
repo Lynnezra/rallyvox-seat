@@ -1,4 +1,4 @@
-import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, readHubGuilds, roles, roomPath } from './model.js';
+import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, rank, readHubGuilds, roles, roomPath } from './model.js';
 import { activeSeconds, canUseNameColor, hoursToNext, levelIcons, nameColors } from './model.js';
 import { currentLanguage, t, termFor, translatePage } from './i18n.js';
 import { setupTerms, termPresets } from './i18n/html.js';
@@ -15,7 +15,13 @@ const esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<'
 let lang = currentLanguage();
 let state = { label: t(lang, 'guild.defaultName'), member: null };
 const tr = (key, params) => t(lang, key, { term: termFor(lang, state.guild), ...params });
-const payloadText = payload => payload.code ? t(lang, payload.code, payload.params) : payload.text || payload.error;
+// 身份显示名:本社区的自定义名(只随登录后的本社区快照下发 guild.roleNames,切社区即切换)优先,没设回退中英词典;
+// short 取简称,OW / VP / MA / CA / CA2 这类代号不被自定义名替换。返回已转义的文本,可直接拼进 HTML
+const roleLabel = (role, short) => esc(short && roles[role].short !== roles[role].name ? tr(roles[role].short) : state.guild?.roleNames?.[role] || tr(roles[role].name));
+// 服务端提示与管理日志的参数里以 { code: 'role.x' } 嵌套的身份名,同样换成本社区的自定义名
+const roleCodes = new Map(Object.entries(roles).map(([id, role]) => [role.name, id]));
+const withRoleNames = params => params && Object.fromEntries(Object.entries(params).map(([key, value]) => [key, state.guild?.roleNames?.[roleCodes.get(value?.code)] || (value?.params ? { ...value, params: withRoleNames(value.params) } : value)]));
+const payloadText = payload => payload.code ? t(lang, payload.code, withRoleNames(payload.params)) : payload.text || payload.error;
 $('#term-presets').replaceChildren(...termPresets.map(value => new Option('', value)));
 
 const demoMembers = () => [
@@ -160,9 +166,9 @@ const moveTarget = (member, room) => member.room !== room.id && canMoveTo(state.
 const moveMember = (member, room) => api('/api/moderate', { member, action: 'move', room }).catch(error => notify(error.message));
 const hasRoomNotice = room => room.notice && Number(localStorage.getItem(`echo-notice-${room.id}`)) < room.noticeAt;
 // CA/CA2 在悬停提示里带上管辖频道
-const roleTitle = member => `${tr(roles[member.role].name)}${member.scope ? ` · ${roomName(member.scope)}` : ''}`;
+const roleTitle = member => `${roleLabel(member.role)}${member.scope ? ` · ${roomName(member.scope)}` : ''}`;
 function roleTag(role, short = false) {
-  return `<span class="badge" style="--badge:${roles[role].color}"${short ? ` title="${tr(roles[role].name)}"` : ''}>${roleMark(role)}${short ? tr(roles[role].short) : tr(roles[role].name)}</span>`;
+  return `<span class="badge" style="--badge:${roles[role].color}" title="${roleLabel(role)}">${roleMark(role)}<span class="truncate">${roleLabel(role, short)}</span></span>`;
 }
 const roleMark = role => (role === 'owner' ? '<svg aria-hidden="true"><use href="#i-crown"/></svg>' : '<span class="diamond"></span>');
 // 成员行显示身份小图标，悬停显示完整身份。
@@ -338,7 +344,9 @@ function renderTree() {
     const tag = room.mode && room.mode !== 'free' ? `<span class="mode-tag ${room.mode}" title="${tr(modes[room.mode].name)}">${room.mode === 'chair' ? tr('app.room.chair') : tr('app.queue.name')}</span>` : '';
     // 隐藏频道(只有看得到它的人才收得到):锁旁加一个小标
     const hidden = room.hidden ? `<span class="mode-tag" title="${tr('app.room.hiddenTip')}">${tr('app.room.hidden')}</span>` : '';
-    const lock = room.minRole ? `<svg class="lock" role="img" aria-label="${tr('app.room.minimum', { role: tr(roles[room.minRole].name) })}"><title>${tr('app.room.minimum', { role: tr(roles[room.minRole].name) })}</title><use href="#i-lock"/></svg>` : '';
+    // 进入限制(最低身份或权限组):锁图标,悬停给出限制
+    const limits = [room.minRole && tr('app.room.minimum', { role: roleLabel(room.minRole) }), room.allowedGroups?.length && tr('app.room.groupsOnly')].filter(Boolean).join(tr('app.list.separator'));
+    const lock = limits ? `<svg class="lock" role="img" aria-label="${limits}"><title>${limits}</title><use href="#i-lock"/></svg>` : '';
     // 我正在旁听的频道:行内一个小耳机
     const listenMark = self?.listening?.includes(room.id) ? `<svg class="lock listen-mark" role="img" aria-label="${tr('app.listen.mark')}"><title>${tr('app.listen.mark')}</title><use href="#i-head"/></svg>` : '';
     const queue = room.queue?.list || [];
@@ -375,7 +383,7 @@ function renderRoster() {
   for (const member of sorted) {
     const group = member.online ? member.role : 'offline';
     if (group !== lastGroup) {
-      const label = tr(member.online ? roles[member.role].name : 'app.status.offline');
+      const label = member.online ? roleLabel(member.role) : tr('app.status.offline');
       const size = sorted.filter(item => (item.online ? item.role : 'offline') === group).length;
       rows.push({ key: `group:${group}`, html: `<div class="role-group">${label}${showCount ? ` — ${size}` : ''}</div>` });
       lastGroup = group;
@@ -448,7 +456,7 @@ function renderVoice() {
   const part = (key, html) => ({ key, html });
   const volume = name => part(`vol:${name}`, `<label class="sb-vol"><input class="bar-slider" type="range" min="0" max="${volumeMax[name]}" step="5" data-setting="${name}" aria-label="${tr(volumeLabel[name])}"></label>`);
   const identity = self ? [
-    part('avatar', `<button class="sb-avatar" type="button" data-member="${self.id}" title="${esc(self.name)} · ${tr(roles[self.role].name)}">${avatar(self)}</button>`),
+    part('avatar', `<button class="sb-avatar" type="button" data-member="${self.id}" title="${esc(self.name)} · ${roleLabel(self.role)}">${avatar(self)}</button>`),
     part('deafen', `<button class="panel-btn ${voice.deafened ? 'off' : ''}" type="button" data-action="deafen" ${voiceRoom ? '' : 'disabled'} title="${voice.deafened ? tr('app.voice.undeafen') : tr('app.voice.deafen')}" aria-label="${voice.deafened ? tr('app.voice.undeafen') : tr('app.voice.deafen')}">${icon(voice.deafened ? 'head-off' : 'head')}</button>`),
     volume('outputVolume'),
     // 麦克风按钮里的实时音量条只在手机的语音条上显示(桌面端改成右侧的音量滑块)
@@ -1310,7 +1318,7 @@ const away = () => awayFrom(state);
 
 function applyPatch(state, patch) {
   const next = { ...state, now: patch.now };
-  const listFields = ['members', 'rooms', 'messages', 'alerts', 'invites', 'bans', 'logs', 'webhooks', 'plugins', 'botTokens', 'altUserIds'];
+  const listFields = ['members', 'rooms', 'messages', 'alerts', 'invites', 'bans', 'logs', 'webhooks', 'plugins', 'botTokens', 'externalPolicy', 'altUserIds'];
   for (const [key, value] of Object.entries(patch.set)) next[key] = value === null && listFields.includes(key) ? undefined : value;
   for (const [key, { upsert, remove }] of Object.entries(patch.lists)) {
     const updates = new Map(upsert.map(item => [item.id, item]));
@@ -1454,7 +1462,7 @@ function speak(mode, trigger, auto = false) {
     micOpening = true;
     voice.enableMic(settings.noise, settings.audioIn)
       .then(() => notify(tr('app.voice.micAutoOn')))
-      .catch(error => notify(error.name === 'NotAllowedError' ? tr('app.voice.micDenied') : error.message))
+      .catch(error => micError(error))
       .finally(() => { micOpening = false; });
     return;
   }
@@ -1563,6 +1571,9 @@ $('#auth').onclick = event => {
   const tab = event.target.closest('[data-auth-tab]')?.dataset.authTab;
   if (tab) showAuth(tab);
 };
+// 网页登录页 / 邀请落地页的「在客户端打开」:经 rallyvox:// 把当前完整地址(含 #邀请码)交给已安装的桌面端或 Android App;客户端里不显示
+$('#open-client').hidden = Boolean(desktop || window.RallyVoxMobile);
+$('#open-client').onclick = event => { event.currentTarget.href = `rallyvox://open?url=${encodeURIComponent(location.href)}`; };
 // 邀请链接:#invite=邀请码,自动切到注册并填好
 let linkInvite = new URLSearchParams(location.hash.slice(1)).get('invite') || new URLSearchParams(location.search).get('invite');
 // 点具体社区的邀请链接或社区链接(?guild=)进来:未登录时登录页展示目标社区(见文末首次取状态),而不是站点名称
@@ -2150,7 +2161,9 @@ async function enterRoom(id) {
   if (state.member.room === id) return true;
   if (!canEnter(state.member, room, state.guild)) {
     if (state.guild.guestsReceptionOnly && state.member.role === 'guest' && room.id !== state.guild.reception) notify(tr('app.room.guestDenied'));
-    else notify(tr('app.room.roleDenied', { room: room.name, role: tr(roles[room.minRole].name) }));
+    // 没设最低身份或身份已够:卡在频道权限组上(只设了权限组的频道原先会因取不到最低身份名而报错,点了没反应)
+    else if (!room.minRole || rank(state.member.role) <= rank(room.minRole)) notify(tr('app.room.groupDenied', { room: room.name }));
+    else notify(tr('app.room.roleDenied', { room: room.name, role: roleLabel(room.minRole) }));
     return false;
   }
   try {
@@ -2738,7 +2751,7 @@ const onAction = async event => {
       renderVoice();
     }
   } catch (error) {
-    notify(error.name === 'NotAllowedError' ? tr('app.voice.micDenied') : error.message);
+    micError(error);
   }
 };
 for (const id of ['#voice-card', '#identity', '#voice-link', '#stage']) $(id).onclick = onAction;
@@ -3023,7 +3036,7 @@ const ctx = {
   get typingSent() { return typingSent; }, set typingSent(value) { typingSent = value; },
   get dmLast() { return dmLast; },
   get clockOffset() { return clockOffset; },
-  $, esc, tr, defaultKeys, settings, desktop, saveSettings, keyName, actionFor, api, voice, notify, hideNotice, rooms, members, roomName, roleTag,
+  $, esc, tr, roleLabel, withRoleNames, defaultKeys, settings, desktop, saveSettings, keyName, actionFor, api, voice, notify, hideNotice, rooms, members, roomName, roleTag,
     avatar, fullName, nameHtml, levelHtml, activeDot, icon, qualityBadge, talkLabel, setText, setTip, renderVoice, render, renderPip, renderDm, openDm,
     stopTalk, copyText, logout, bindForm, menuItems, openMenu, hideTooltip, older, renderTree, reactionEmojis, everyonePattern, renderMessages,
     renderDmDot, needMember, enterRoom, renderQueue, fillMicTime, confirmBox, mutedMark, openRoomMenu, unreadSummary, memberVolume, coarse,
@@ -3032,6 +3045,7 @@ const ctx = {
 const {
   renderBans, renderLogs, renderGuild, openShare, applyAccent, defaultInvite, createAndCopyInvite, renderInvites, openChannelDialog, openRoomSettings,
     positionProfile, renderProfileVoice, eveRow, showResetPassword, openRoleDialog, renderSettings, renderAccents, renderGuildHub, openUserSettings, openAdmin, renderAdminDialog, openMemberGroups,
+    micError,
 } = Object.assign(ctx, initDialogs(ctx));
 const {
   composers, clearDraft, updateMessage, removeMessage,
@@ -3061,4 +3075,8 @@ api(pageSlug ? `/api/state?slug=${pageSlug}` : '/api/state').then(async next => 
     linkTemp = null;
     history.replaceState(null, '', location.pathname + location.search);
   } else if (linkTemp) showTemp(next.tempLink);
-}).catch(error => notify(error.message));
+}).catch(error => notify(error.message)).finally(() => {
+  // 首屏门控:首次状态处理完(进主界面、显示登录页或开服向导;取不到也一样)才露出界面;Android App 收起原生加载页
+  delete document.documentElement.dataset.boot;
+  window.RallyVoxMobile?.onAppReady?.();
+});

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 新增功能的 API 回归（只用试验实例 + 假数据）：长名字与锁定 / 语音日志端点 / 频道 可见·看人数·进入 三规则与泄露检查。
+# 语音日志走 v0.7.0 §3.14（after=seq / limit / {logs}）；同步昵称锁走 §D2（403 err.nameLocked）。
 # 依赖 ../rv-test/lib.sh 提供 call / bot / say（cookie 罐在 work/ 下）；需要已有站长会话 owner.jar 与 Bot 令牌 bot.token。
 source "${1:-$(dirname "$0")}/lib.sh"
 ok()   { printf '  ✔ %s\n' "$1"; }
@@ -29,19 +30,26 @@ bot GET "/api/v1/members?provider=eve&externalId=9301"; N=$(printf '%s' "$BODY" 
 chk "超过 24 字的名字完整保留（0.6.1 昵称上限 128）" "$N" "$LONG"
 HUGE=$(printf 'X%.0s' $(seq 1 200))
 bot POST /api/v1/members/sync "$(jq -n --arg n "$HUGE" '{provider:"eve",externalId:"9302",name:$n,role:"member"}')"; chk "超过 128 字的名字截到 128" "$(printf '%s' "$BODY" | jq -r '.member.name|length')" "128"
-call longname POST /api/profile '{"name":"我想改名","bio":"","tags":[],"nameColor":""}'; bot GET "/api/v1/members?provider=eve&externalId=9301"; chk "同步来的成员自改昵称被忽略（NAME_LOCKED）" "$(printf '%s' "$BODY" | jq -r '.members[0].name')" "$LONG"
+call longname POST /api/profile '{"name":"我想改名","bio":"","tags":[],"nameColor":""}'; chk "同步来的成员自改昵称被拒（NAME_LOCKED）" "$CODE" "403"; chk "错误码" "$(printf '%s' "$BODY" | jq -r '.code')" "err.nameLocked"; bot GET "/api/v1/members?provider=eve&externalId=9301"; chk "名字保持不变" "$(printf '%s' "$BODY" | jq -r '.members[0].name')" "$LONG"
 call plainuser POST /api/profile '{"name":"手工账号可改名","bio":"","tags":[],"nameColor":""}'; call owner GET /api/state; chk "手工建的账号仍可改昵称" "$(printf '%s' "$BODY" | jq -r '[.members[]|select(.name=="手工账号可改名")]|length')" "1"
 
 echo; echo "===== N2 语音日志 Bot 端点 ====="
 sse longname; sleep 2
 call longname POST /api/room '{"room":"lobby"}'; sleep 0.3; call longname POST /api/room '{"room":"teams"}'; sleep 0.3; call longname POST /api/room '{"room":"team-b"}'; sleep 0.3; call longname POST /api/room '{"room":null}'; sleep 0.5
-bot GET '/api/v1/voice-logs?since=0&limit=3'; printf '  状态 %s；%s 条；more=%s\n' "$CODE" "$(printf '%s' "$BODY" | jq -r '.items|length')" "$(printf '%s' "$BODY" | jq -r '.more')"
-chk "limit=3 时返回 3 条" "$(printf '%s' "$BODY" | jq -r '.items|length')" "3"
-chk "按时间从旧到新" "$(printf '%s' "$BODY" | jq -r '[.items[].at]|. == sort')" "true"
-LAST=$(printf '%s' "$BODY" | jq -r '.items[-1].at'); FIRSTID=$(printf '%s' "$BODY" | jq -r '.items[0].id')
-bot GET "/api/v1/voice-logs?since=$LAST"; chk "以最后一条的 at 为 since 续取，不重复" "$(printf '%s' "$BODY" | jq -r --arg id "$FIRSTID" '[.items[]|select(.id==$id)]|length')" "0"
-bot GET '/api/v1/voice-logs?since=0&limit=500'; TOTAL=$(printf '%s' "$BODY" | jq -r '.items|length'); call owner GET '/api/audit/voice?limit=100'; chk "条数与网页里的语音日志一致（网页一页最多 100 条）" "$(( TOTAL > 100 ? 100 : TOTAL ))" "$(printf '%s' "$BODY" | jq -r '.items|length')"
-bot GET '/api/v1/voice-logs?since=abc'; chk "非法 since 返回 400" "$CODE" "400"
+bot GET '/api/v1/voice-logs?after=0&limit=3'; printf '  状态 %s；%s 条；返回字段=%s\n' "$CODE" "$(printf '%s' "$BODY" | jq -r '.logs|length')" "$(printf '%s' "$BODY" | jq -r 'keys|join(",")')"
+chk "limit=3 时返回 3 条" "$(printf '%s' "$BODY" | jq -r '.logs|length')" "3"
+chk "每条都有 seq" "$(printf '%s' "$BODY" | jq -r '[.logs[]|has("seq")]|all')" "true"
+chk "按写入顺序（seq 递增）" "$(printf '%s' "$BODY" | jq -r '[.logs[].seq]|. == sort')" "true"
+LASTSEQ=$(printf '%s' "$BODY" | jq -r '.logs[-1].seq'); FIRSTID=$(printf '%s' "$BODY" | jq -r '.logs[0].id')
+bot GET "/api/v1/voice-logs?after=$LASTSEQ"; chk "以最后一条的 seq 为 after 续取，不重复" "$(printf '%s' "$BODY" | jq -r --arg id "$FIRSTID" '[.logs[]|select(.id==$id)]|length')" "0"
+bot GET '/api/v1/voice-logs?after=0&limit=500'; TOTAL=$(printf '%s' "$BODY" | jq -r '.logs|length'); MINSEQ=$(printf '%s' "$BODY" | jq -r '.logs[0].seq'); call owner GET '/api/audit/voice?limit=100'; chk "条数与网页里的语音日志一致（网页一页最多 100 条）" "$(( TOTAL > 100 ? 100 : TOTAL ))" "$(printf '%s' "$BODY" | jq -r '.items|length')"
+bot GET '/api/v1/voice-logs?limit=2'; chk "不带 after 从最早一条起" "$(printf '%s' "$BODY" | jq -r '.logs[0].seq')" "$MINSEQ"
+bot GET '/api/v1/voice-logs?after=0&limit=0'; chk "limit=0 夹到 1" "$(printf '%s' "$BODY" | jq -r '.logs|length')" "1"
+bot GET '/api/v1/voice-logs?after=0&limit=-9'; chk "limit 负数夹到 1" "$(printf '%s' "$BODY" | jq -r '.logs|length')" "1"
+bot GET '/api/v1/voice-logs?after=abc'; chk "非法 after 返回 400（上游 Number 不是安全整数）" "$CODE" "400"; chk "错误码" "$(printf '%s' "$BODY" | jq -r '.code')" "err.params"
+bot GET '/api/v1/voice-logs?after=-1'; chk "负数 after 返回 400" "$CODE" "400"; chk "错误码" "$(printf '%s' "$BODY" | jq -r '.code')" "err.params"
+bot GET '/api/v1/voice-logs?after=1.5'; chk "小数 after 返回 400" "$CODE" "400"
+bot GET '/api/v1/voice-logs?after=0&limit=abc'; chk "非法 limit 返回 400" "$CODE" "400"
 
 echo; echo "===== N3 频道：进入 / 可见 / 看人数 三规则 ====="
 call owner POST /api/guild-groups '{"name":"情报组"}'; call owner POST /api/guild-groups '{"name":"指挥组"}'

@@ -10,12 +10,22 @@ import { runOnlineBackup } from './backup.mjs';
 import { sendMail, smtpInfo } from './smtp.mjs';
 import { t, termFor } from '../public/i18n.js';
 import { activeSeconds, externalManagedBy, levelOf } from '../public/model.js';
-import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, hiddenIn, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
+import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, hiddenIn, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles, ruleGroups } from '../public/model.js';
 import { avatarId, managed } from './portrait.mjs';
+import { externalPolicyOf } from './external-policy.mjs';
+export { externalPolicyOf };
 
 export const host = process.env.HOST || '127.0.0.1';
 export const port = Number(process.env.PORT || 7419);
 export const origin = process.env.PUBLIC_ORIGIN ? new URL(process.env.PUBLIC_ORIGIN).origin : '';
+// 多入口(可选):EXTRA_ORIGINS 是逗号分隔的额外入口来源(如 https://cn.voice.example.com),与主站一样通过写接口的同源 / CSRF 校验;没列入的照旧拒绝
+export const extraOrigins = (process.env.EXTRA_ORIGINS || '').split(',').map(item => item.trim()).filter(Boolean).map(item => {
+  if (!URL.canParse(item) || !['http:', 'https:'].includes(new URL(item).protocol)) throw new Error('EXTRA_ORIGINS 须是逗号分隔的完整来源(如 https://cn.voice.example.com)。');
+  return new URL(item).origin;
+});
+// 本机或内网直连(不经公网反代):带转发头说明经过了反代,一律不算(TLS 签发许可与 BOT_API_LOCAL_ONLY 共用)
+const privateAddress = address => /^(?:::ffff:)?(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(address) || address === '::1';
+export const localRequest = req => !req.headers['x-forwarded-for'] && !req.headers['x-real-ip'] && privateAddress(req.socket.remoteAddress);
 const local = ['localhost', '127.0.0.1', '::1'].includes(host) && !origin;
 // INVITE_CODE 可选(长期有效的固定邀请码);OWNER_CODE 用于注册频道所有者和找回其密码
 export const invite = process.env.INVITE_CODE || '';
@@ -587,8 +597,13 @@ function baseView(self, lookup) {
   // [fork] 频道自带的「看人数」规则同样要走隐身过滤
   if (!guild.peekMinRole && !rooms.some(room => room.hidden || hasPeekRule(room))) return null;
   // 按组隐藏的密室看不看得到取决于本人持有的密室组(被隐藏频道引用的组):分桶键带上它们
-  // [fork] 密室组还包括：隐藏频道的 seeGroups、任一频道的 peekGroups，以及带「看人数」规则的频道的 allowedGroups（缓存分桶键必须覆盖所有影响可见性的组，否则不同的人会共用同一份视图）
-  lookup.secret ??= new Set(rooms.flatMap(room => [...(room.hidden ? [...(room.allowedGroups || []), ...(room.seeGroups || [])] : (hasPeekRule(room) ? room.allowedGroups || [] : [])), ...(room.peekGroups || [])]));
+  // [fork] 密室组取我们与上游定义的并集(只能更严):隐藏频道的全部规则组(进入 / 可见 / 看人数)、设了看人数规则的频道的进入组，以及任一频道的 peekGroups。
+  // 缓存分桶键必须覆盖所有影响可见性的组，否则不同的人会共用同一份视图、把别人的位置看漏。
+  lookup.secret ??= new Set(rooms.flatMap(room => [
+    ...(room.hidden ? ruleGroups(room) : []),
+    ...(hasPeekRule(room) ? room.allowedGroups || [] : []),
+    ...(room.peekGroups || []),
+  ]));
   const roleKey = `${self.role}|${self.scope ?? ''}|${self.groups.filter(id => lookup.secret.has(id)).sort().join()}`;
   if (!lookup.full.has(roleKey)) lookup.full.set(roleKey, rooms.every(room => canPeekRoom({ ...self, room: null }, room, guild, rooms)));
   if (lookup.full.get(roleKey)) return null;
@@ -601,7 +616,7 @@ function baseView(self, lookup) {
     .map(room => (room.listenFrom?.some(id => !seen.has(id)) ? { ...room, listenFrom: room.listenFrom.filter(id => seen.has(id)) } : room));
   // 看不到的密室组(只被看不到的隐藏频道引用、本人也不持有)不下发:组定义与成员身上的组 id 一并剔除,免得借组 id 推出密室与其成员
   // [fork] 看得见但「看不了人数」的频道，它引用的组也不下发（成员身上的组 id 会暴露谁有资格进去）；
-  // 「看人数」组（peekGroups）永远只给本组成员看：连正在该频道里的人也不行，免得借组标签推出谁有权限
+  // 「看人数」组(peekGroups)永远只给本组成员看:连正在该频道里的人也不行,免得借组标签推出谁有权限(上游的 ruleGroups 含 peekGroups,这里不能用)。
   const shown = new Set([...visibleRooms.flatMap(room => (hasPeekRule(room) && !peek.has(room.id) ? [] : [...(room.allowedGroups || []), ...(room.seeGroups || [])])), ...self.groups]);
   const hide = new Set([...lookup.secret].filter(id => !shown.has(id)));
   const members = shared.members.map(member => {
@@ -660,8 +675,8 @@ function visibleLogs(g, self, superAdmin) {
   if (self.role === 'owner' || superAdmin || !g.logs.some(log => log.roomIds || log.groupIds)) return g.logs;
   const guild = guildView(g);
   const seen = g.rooms.filter(room => canSeeRoom(self, room, guild, g.rooms));
-  const secret = new Set(g.rooms.filter(room => room.hidden).flatMap(room => room.allowedGroups || []));
-  const shown = new Set([...seen.flatMap(room => room.allowedGroups || []), ...self.groups]);
+  const secret = new Set(g.rooms.filter(room => room.hidden).flatMap(ruleGroups));
+  const shown = new Set([...seen.flatMap(ruleGroups), ...self.groups]);
   const roomOk = id => (g.rooms.some(room => room.id === id) ? seen.some(room => room.id === id) : null);
   const groupOk = id => ((g.settings.groups || []).some(group => group.id === id) ? !secret.has(id) || shown.has(id) : null);
   return g.logs.filter(log => [...(log.roomIds || []).map(roomOk), ...(log.groupIds || []).map(groupOk)].every(ok => ok ?? !log.secret));
@@ -787,15 +802,19 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   // 外部接口令牌只给 MA+,不下发哈希
   // 令牌能删成员/改身份：只给站点站长(superAdmin)看；OW / VP / MA 都不拿到元数据
   const botTokens = user?.superAdmin ? (g.settings.botTokens || []).map(({ hash, ...entry }) => entry) : undefined;
+  // 外部系统接管的三个开关(社区设置「外部对接与推送」):只给 MA+;值用 externalPolicyOf 的生效值(社区没设过时回落到环境变量)
+  const externalPolicy = isGlobal(self?.role) ? externalPolicyOf(g.settings) : undefined;
   // 同设备多号提示:只给本社区 MA+,只有成员 id
   const altUserIds = isGlobal(self?.role) ? altGroups(g).ids : undefined;
-  return { ...shared, ...(privacy && { rooms: privacy.rooms, members: privacy.members, groups: privacy.groups }), member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
+  // 自定义身份显示名只随本社区成员的快照下发(未登录、非成员与临时访客拿不到,也不进公开的 /i18n.js)
+  const guild = g.settings.roleNames && !self.temp ? { ...shared.guild, roleNames: g.settings.roleNames } : shared.guild;
+  return { ...shared, guild, ...(privacy && { rooms: privacy.rooms, members: privacy.members, groups: privacy.groups }), member: self, reads, webhooks, plugins, botTokens, externalPolicy, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
 }
 
 export const sharedLists = ['members', 'rooms'];
 export const personalLists = ['messages', 'alerts', 'invites', 'bans', 'logs', 'guilds'];
 export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', 'roomLevels', 'siteName', 'baseDomain', 'allowGuildSlug'];
-export const personalFields = ['member', 'account', 'reads', 'webhooks', 'plugins', 'botTokens', 'altUserIds', 'voice', 'superAdmin', 'canCreateGuild'];
+export const personalFields = ['member', 'account', 'reads', 'webhooks', 'plugins', 'botTokens', 'externalPolicy', 'altUserIds', 'voice', 'superAdmin', 'canCreateGuild'];
 // 存储层不可变更新:同一对象引用的序列化结果不变,按引用缓存,300 人时 notify() 不再重复序列化
 const jsonCache = new WeakMap();
 function cachedJson(item) {

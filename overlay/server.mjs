@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 // [fork] EVE_AVATAR=1：/files/eve-… 由 portrait.mjs 提供 EVE 主角色肖像；上传头像在受管账号上被拒（err.avatarManaged）；启动后 warm() 预取
 import { t } from './public/i18n.js';
 import { canEnter } from './public/model.js';
-import { baseDomain, body, clearTalk, data, defaultGuildId, sent, deviceOf, guildBySlug, hostGuild, digest, event, guildData, guildIdsOf, guildView, host, hubFor, isMemberOf, leaveRoom, memberIn, notice, notify, openView, origin, overlayState, overlays, ownerCode, persistUser, pickGuild, placeIn, port, presence, receptionRoom, reject, reply, requestGuild, roomBans, sessionKey, sfuBin, snapshot, store, streams, termParams, userById, voiceHooks, who } from './server/core.mjs';
+import { baseDomain, body, clearTalk, data, sent, deviceOf, extraOrigins, guildBySlug, hostGuild, digest, event, guildData, guildIdsOf, guildView, host, hubFor, isMemberOf, leaveRoom, localRequest, memberIn, notice, notify, openView, origin, overlayState, overlays, ownerCode, persistUser, pickGuild, placeIn, port, presence, receptionRoom, reject, reply, requestGuild, roomBans, sessionKey, sfuBin, snapshot, store, streams, termParams, userById, voiceHooks, who } from './server/core.mjs';
 import { dropVoice, routeVoice, startSfu, stopSfu } from './server/sfu.mjs';
 import * as auth from './server/auth.mjs';
 import { liveTempLink } from './server/auth.mjs';
@@ -74,21 +74,16 @@ const assets = {
   '/vendor/noise/rnnoise_simd.wasm': ['vendor/noise/rnnoise_simd.wasm', 'application/wasm'],
 };
 
-// [fork 2026-12-03] 多入口节点：除 PUBLIC_ORIGIN 外，EXTRA_ORIGINS（逗号分隔的完整 origin，如 https://fra.voice.example.com）也算同源。
-// 每个入口主机名各自的登录 Cookie 互不相通（与上游一致）；只放行列出的 origin，其余仍一律拒绝
-const extraOrigins = new Set(String(process.env.EXTRA_ORIGINS || '').split(',').map(item => (URL.canParse(item.trim()) ? new URL(item.trim()).origin : '')).filter(Boolean));
-// CSRF:写接口只认主站 Origin;配了泛子域名时另放行真实社区的子域名(协议、端口须与主站一致,随机子域一律拒绝)
+// CSRF:写接口只认主站 Origin 与 EXTRA_ORIGINS 列出的入口;配了泛子域名时另放行真实社区的子域名(协议、端口须与主站一致,随机子域一律拒绝)
 function isAllowedOrigin(req) {
   const reqOrigin = req.headers.origin;
-  if (reqOrigin === (origin || `http://${req.headers.host}`) || extraOrigins.has(reqOrigin)) return true;
+  if (reqOrigin === (origin || `http://${req.headers.host}`) || extraOrigins.includes(reqOrigin)) return true;
   const hit = baseDomain() && hostGuild(req);
   if (!hit || typeof reqOrigin !== 'string' || !URL.canParse(reqOrigin)) return false;
   const from = new URL(reqOrigin);
   const site = new URL(origin || `http://${req.headers.host}`);
   return from.protocol === site.protocol && from.port === site.port && from.hostname === `${hit.slug}.${baseDomain()}`;
 }
-// 本机或内网直连(不经公网反代)才能问 TLS 签发许可:带转发头的一律拒绝
-const privateAddress = address => /^(?:::ffff:)?(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(address) || address === '::1';
 
 // 静态文件按修改时间缓存字节与 ETag:文件没改就不重复读盘和算摘要,改了刷新即生效
 const assetCache = new Map();
@@ -104,8 +99,8 @@ function assetFile(asset) {
   return entry;
 }
 
-// [fork] /i18n.js 末尾追加社区自定义的身份显示名(Bot API 的 POST /api/v1/role-names 设置)。没设置时原样返回,与上游完全一致。
-// 按「原文件 ETag + 追加内容」缓存:没改动就不重复拼接 / 算摘要;名字一变 ETag 跟着变,浏览器重新验证后即用新名字
+// [fork] /i18n.js 末尾追加我们的界面文案(integrations.mjs 的 i18nSnippet:令牌权限标签、受 SeAT 管理的提示、LISTEN_MAX≠3 时的覆盖文案);身份显示名不走这里(随社区快照 guild.roleNames 下发)。
+// 按「原文件 ETag + 追加内容」缓存:没改动就不重复拼接 / 算摘要;追加内容变了(改了 LISTEN_MAX 重启后)ETag 跟着变,浏览器重新验证后即用新文案
 const labeledCache = new Map();
 function labeledAsset(base, snippet) {
   if (!snippet) return base;
@@ -137,7 +132,7 @@ async function handle(req, res) {
   // Caddy On-Demand TLS 签发许可:只答本机 / 内网直连的询问(带转发头说明经过了公网反代,一律 403);
   // 主站域名与「真实社区 slug.根域名」回 200,其余 404(Caddy 收到非 2xx 就不签证书,防止随机子域刷爆证书限额)
   if (req.method === 'GET' && path === '/internal/tls-ask') {
-    if (req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || !privateAddress(req.socket.remoteAddress)) return res.writeHead(403).end();
+    if (!localRequest(req)) return res.writeHead(403).end();
     const domain = (searchParams.get('domain') || '').trim().toLowerCase();
     const root = baseDomain();
     const sub = root && domain.endsWith(`.${root}`) ? domain.slice(0, -(root.length + 1)) : '';
@@ -162,7 +157,7 @@ async function handle(req, res) {
       res.setHeader('Content-Security-Policy', htmlCsp);
       res.setHeader('X-Frame-Options', 'DENY');
     }
-    const { bytes, etag } = asset === 'i18n.js' ? labeledAsset(assetFile(asset), integrations.i18nSnippet(guildData(hostGuild(req)?.id || defaultGuildId())?.settings.roleNames)) : assetFile(asset);
+    const { bytes, etag } = asset === 'i18n.js' ? labeledAsset(assetFile(asset), integrations.i18nSnippet()) : assetFile(asset);
     const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, 'Permissions-Policy': 'microphone=(self), camera=()' };
     if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
     res.writeHead(200, headers);

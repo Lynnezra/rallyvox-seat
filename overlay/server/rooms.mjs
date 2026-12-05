@@ -6,11 +6,11 @@ import { createReadStream, statSync, unlink } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { t, termFor } from '../public/i18n.js';
-import { canAssignGroup, canManageGroups, canSeeRoom, canUseNameColor, hasSeeRule, maxGroups, dmPolicies, localizedInitialRooms, nameColors, visibilityRoles } from '../public/model.js';
+import { canAssignGroup, canManageGroups, canSeeRoom, canUseNameColor, hasSeeRule, maxGroups, dmPolicies, localizedInitialRooms, nameColors, ruleGroups, visibilityRoles } from '../public/model.js';
 import { assignable, canChangeRole, canDeleteRoom, canEnter, canHaveChildren, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canSetListenFrom, canShout, canShoutTo, canSpeakIn, defaultMicTime, guestCanTalk, hiddenIn, isGlobal, isMutedIn, manages, modes, rank, roles, roomPath } from '../public/model.js';
 import { findInvite, newMembership, smtpConfig, useInvite, validEmail } from './auth.mjs';
-import { afkConfig, backupStatus, listenMax, memberMax, roomLevels, roomMax, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
-import { entrySdp, routeVoice, sfuLocalOnly, sfuOffer, sfuSend, sfuStatus, voiceProbe, voiceRouteKeys, voiceSlots } from './sfu.mjs';
+import { afkConfig, backupStatus, listenMax, memberMax, roomLevels, roomMax, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, externalPolicyOf, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
+import { entryAnswer, routeVoice, sfuLocalOnly, sfuOffer, sfuSend, sfuStatus, voiceProbe, voiceRouteKeys, voiceSlots } from './sfu.mjs';
 import { smtpInfo } from './smtp.mjs';
 import { connectionLogEnabled, lastConnection, listConnections, noteConnection } from './connections.mjs';
 
@@ -56,7 +56,7 @@ function roomGroups(g, actor, user, value, before = []) {
   if (!user.superAdmin && changed.some(id => !canAssignGroup(actor, id, g.rooms))) reject(403, 'err.groupDenied');
   return ids;
 }
-const groupNames = (g, ids) => ids.map(id => g.settings.groups.find(group => group.id === id).name).join('、');
+export const groupNames = (g, ids) =>ids.map(id => g.settings.groups.find(group => group.id === id).name).join('、');
 
 // [fork] 把「转让频道所有者」抽成共用函数:界面路由 /api/guilds/transfer 与 Bot 端点 POST /api/v1/guild/owner 共用同一套语义,不复制粘贴。
 // 语义:新 OW 清掉管辖频道;原 OW(若有)降为总管理(vp,不受 VP 人数上限约束);settings.ownerId 更新;
@@ -82,8 +82,10 @@ export function transferOwner(target, subject, actor, actionCode = 'log.transfer
 export const routes = {
   '/api/profile': ({ input, actor, g }) => {
     // 昵称是全局账号字段:全服唯一;名称黑名单只看本人所在的社区
-    // [fork] NAME_LOCKED=1：外部系统（SeAT）同步来的成员昵称只由外部系统决定，自改的名字忽略（防冒充管理层；下次同步本来也会覆盖）；手工建的账号不受影响
-    const name = process.env.NAME_LOCKED === '1' && actor.identities?.length ? actor.name : text(input.name, 128) || actor.name;
+    const name = text(input.name, 128) || actor.name;
+    // 社区开了「锁定同步昵称」:带外部身份(由外部系统同步)的账号不能自助改名;昵称是全局账号字段,本人加入的任一社区锁定即生效。
+    // 为什么用 externalPolicyOf:社区设置没设过时回落到旧的 NAME_LOCKED 环境变量,升级后行为不变。
+    if (name !== actor.name && actor.identities?.length && guildIdsOf(actor.id).some(id => externalPolicyOf(guildData(id).settings).lockSyncedNames)) reject(403, 'err.nameLocked');
     if (data.users.some(item => item.id !== actor.id && item.name.toLowerCase() === name.toLowerCase())) reject(409, 'err.nicknameTaken');
     if (name !== actor.name && guildIdsOf(actor.id).some(id => banned(guildData(id), name, null))) reject(403, 'err.nickname');
     const tags = Array.isArray(input.tags) ? [...new Set(input.tags.map(tag => text(tag, 8)).filter(Boolean))].slice(0, 5) : [];
@@ -102,8 +104,8 @@ export const routes = {
     if (room && !canSeeRoom(actor, room, guild, g.rooms)) reject(404, 'err.roomMissing');
     if (room && !canEnter(actor, room, guild, g.rooms)) {
       if (guild.guestsReceptionOnly && actor.role === 'guest' && room.id !== guild.reception) reject(403, 'err.guestReception');
-      // [fork] 上游此处无条件取 roles[room.minRole].name：只设了权限组、没设最低身份的频道 minRole 为空，会抛 TypeError 变成 500
-      if (!room.minRole) reject(403, 'err.roomGroup', { room: room.name });
+      // 没设最低身份或身份已够:卡在频道权限组上(只设了权限组的频道原先会按不存在的最低身份取名而抛错 500)
+      if (!room.minRole || rank(actor.role) <= rank(room.minRole)) reject(403, 'err.roomGroup', { room: room.name });
       reject(403, 'err.roomRole', { room: room.name, role: { code: roles[room.minRole].name } });
     }
     const ban = roomBans.get(actor.id);
@@ -209,7 +211,7 @@ export const routes = {
     const save = (groups, code, name, rest = {}, groupIds = []) => persistGuild(g, withLog({ ...g, ...rest, settings: { ...g.settings, groups } }, actor, code, { name }, '', {}, logMeta(g, [], groupIds)));
     if (input.delete !== undefined) {
       const group = target(input.delete);
-      if (g.rooms.some(room => room.allowedGroups?.includes(group.id))) reject(409, 'err.groupInUse');
+      if (g.rooms.some(room => ruleGroups(room).includes(group.id))) reject(409, 'err.groupInUse');
       // 成员身上的这个组一并清掉
       const members = g.members.map(item => (item.groups?.includes(group.id) ? { ...item, groups: item.groups.filter(id => id !== group.id) } : item));
       return save(list.filter(item => item !== group), 'log.groupDelete', group.name, { members }, [group.id]);
@@ -340,7 +342,7 @@ export const routes = {
     }
     if (input.reception !== undefined) {
       // 隐藏频道(含任一上级隐藏)之下的频道不能当接待频道(游客看不到它)
-      if (!g.rooms.some(room => room.id === input.reception && ((!room.minRole && !room.allowedGroups?.length) || room.id === g.settings.reception) && !hiddenIn(room, g.rooms))) reject(400, 'err.reception');
+      if (!g.rooms.some(room => room.id === input.reception && ((!room.minRole && !room.allowedGroups?.length && !room.hidden) || room.id === g.settings.reception) && !hiddenIn(room, g.rooms))) reject(400, 'err.reception');
       settings.reception = input.reception;
     }
     if (typeof input.guestsReceptionOnly === 'boolean') settings.guestsReceptionOnly = input.guestsReceptionOnly;
@@ -378,6 +380,17 @@ export const routes = {
       settings.afkRoomId = input.afkRoomId;
     }
     if (settings.afkEnabled && !afkConfig({ ...g, settings }).afkEnabled) reject(400, 'err.afkRoom');
+    // 外部系统接管(默认全关,规则见 integrations.mjs 与 /api/profile):锁定外部身份、锁定同步昵称 MA+ 可改;
+    // 允许外部接口移出 VP / MA 只有频道所有者或站长能开(免得 MA 借自己建的接口令牌移出 VP 与其他 MA)
+    for (const key of ['lockExternalIdentities', 'lockSyncedNames', 'botCanRemoveProtected']) {
+      if (input[key] === undefined) continue;
+      if (typeof input[key] !== 'boolean') reject(400, 'err.params');
+      // [fork] 为什么直接比值:false 与未设置(undefined)不能都按 Boolean 当成 false,否则默认开着的策略无法显式关掉
+      if (input[key] === g.settings[key]) continue;
+      if (key === 'botCanRemoveProtected' && actor.role !== 'owner' && !user.superAdmin) reject(403, 'err.botRemovePermission');
+      changes.push({ code: input[key] ? 'log.settingOn' : 'log.settingOff', params: { value: { code: `ui.${key}` } } });
+      settings[key] = input[key];
+    }
     if (input.lang !== undefined) {
       if (!['zh-CN', 'en'].includes(input.lang)) reject(400, 'err.params');
       if (input.lang !== guildLang(g)) changes.push({ code: 'log.changeLang', params: { value: input.lang === 'en' ? 'English' : '简体中文' } });
@@ -444,9 +457,11 @@ export const routes = {
       if (ids.length && room.id === receptionRoom(g).id) reject(400, 'err.reception');
       next.allowedGroups = ids.length ? ids : undefined;
     }
-    // 隐藏频道:须设了进入权限或权限组,且不是接待频道;两者都清空时自动取消隐藏;改完后操作者自己须仍看得到它
+    // 隐藏频道:须设了进入权限、权限组或可见规则,且不是接待频道;都没有时自动取消隐藏;改完后操作者自己须仍看得到它。
+    // 可见规则(外部接口设的 seeMinRole / seeGroups)只对隐藏频道有意义:设了它的频道不能在这里取消隐藏
     if (input.hidden !== undefined && typeof input.hidden !== 'boolean') reject(400, 'err.params');
-    // [fork] 设了「可见」规则（seeMinRole / seeGroups）的频道也算有隐藏依据；改进入规则时不要把它误取消隐藏
+    if (input.hidden === false && hasSeeRule(room)) reject(400, 'err.seeNeedHidden');
+    // [fork] 设了「可见」规则（seeMinRole / seeGroups）的频道也算有隐藏依据；改进入规则时不要把它误取消隐藏；接待频道按三级路径深查
     if (input.hidden === true && ((!next.minRole && !next.allowedGroups && !hasSeeRule(next)) || room.id === receptionRoom(g).id || roomPath(receptionRoom(g)).includes(room.id))) reject(400, 'err.hiddenNeedRole');
     if (input.hidden !== undefined) next.hidden = input.hidden || undefined;
     if (!next.minRole && !next.allowedGroups && !hasSeeRule(next)) next.hidden = undefined;
@@ -618,8 +633,7 @@ export const routes = {
     routeVoice();
     // [fork] 进入语音（建连）时记下 IP 与客户端（CONNECTION_LOG=1 才记）
     noteConnection(req, actor, presence.get(actor.id));
-    // [fork] 按入口主机名把 SDP 里的候选地址换成该入口节点的公网 IP（SFU_PUBLIC_IPS）
-    return reply(res, 200, { sdp: entrySdp(answer.sdp, req), slots: voiceSlots.get(actor.id) || [] });
+    return reply(res, 200, { sdp: entryAnswer(req, answer.sdp), slots: voiceSlots.get(actor.id) || [] });
   },
   '/api/signal': ({ res, input, actor, current, g }) => {
     const peer = g.members.find(item => item.id === input.to);
@@ -844,9 +858,9 @@ export const routes = {
     return reply(res, 200, { ok: true, file: basename(result.file), size: result.size, at: result.at, backup: { ...backupStatus } });
   },
   // 语音 UDP 连通性自测(与开服向导共用同一个探针)
-  '/api/admin/voice-probe': ({ res, input, user }) => {
+  '/api/admin/voice-probe': ({ req, res, input, user }) => {
     if (!user.superAdmin) reject(403, 'err.superAdminOnly');
-    return voiceProbe(res, input, `admin:${user.id}`);
+    return voiceProbe(req, res, input, `admin:${user.id}`);
   },
   '/api/admin/smtp-test': async ({ res, input, user }) => {
     if (!user.superAdmin) reject(403, 'err.superAdminOnly');

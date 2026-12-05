@@ -20,12 +20,11 @@ await form.locator('button[type=submit]').click();
 await page.locator('form.auth-form:visible').first().waitFor({ state: 'hidden', timeout: 20000 });
 await page.waitForTimeout(1500);
 
-// 1) 字典：页面里实际加载的 i18n 模块（中英文）
+// 1) 字典（seat26 / D4）：自定义名不再注入公开的 /i18n.js，字典里每个身份都应还是默认名；自定义名随登录后的社区快照（guild.roleNames）下发
 const dict = await page.evaluate(async () => { const m = await import('/i18n.js'); const out = {}; for (const key of Object.keys(m.zh).filter(k => k.startsWith('role.'))) out[key] = [m.t('zh-CN', key), m.t('en', key)]; return out; });
-for (const [role, name] of Object.entries(expected)) {
-  for (const key of keys[role]) check(dict[key]?.[0] === name && dict[key]?.[1] === name, `字典 ${key} = 「${name}」（中 / 英）`);
-}
-for (const role of Object.keys(keys).filter(r => !(r in expected))) check(dict[keys[role][0]]?.[0] === defaults[role], `没设置的 ${role} 仍是默认「${defaults[role]}」`);
+for (const role of Object.keys(keys)) check(dict[keys[role][0]]?.[0] === defaults[role], `字典里 ${role} 仍是默认「${defaults[role]}」（自定义名不进公开的 /i18n.js）`);
+const snap = await page.evaluate(async () => (await fetch('/api/state', { credentials: 'same-origin' })).json());
+for (const [role, name] of Object.entries(expected)) check(snap.guild?.roleNames?.[role] === name, `快照 guild.roleNames.${role} = 「${name}」`);
 
 // 2) 真实界面：成员面板按身份分组，站长在 owner 组下
 const panel = await page.evaluate(() => document.body.innerText);

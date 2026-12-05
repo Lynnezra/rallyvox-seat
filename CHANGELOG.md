@@ -1,6 +1,26 @@
 # Changelog
 
-本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
+本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.7.0 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
+
+## 2026-12-06 — `0.7.0-seat26`（合并上游 v0.7.0：规则语义改用上游，若干自造接口并入上游）
+
+- 基线从 v0.6.1 升到 v0.7.0：三方合并共解 34 处冲突；`overlay/` 现为 18 个文件（新增 `server/external-policy.mjs`，承载三个外部接管开关的「社区设置优先、环境变量兜底」判定）。
+- 用户可感知的变化：
+  - ① 频道三条规则（进入 / 可见 / 看人数）里「最低身份」与「权限组」由「任一满足」改为**都满足**；只设一项就只看那一项。
+  - ②「可见」规则一旦设置就**只**按它判断（满足进入但不满足可见的人看不见也进不去）；站长始终可见，管理者没有后门。看人数规则同理。
+  - ③ 同步来的成员改昵称（昵称锁开着时）由「静默忽略」改为 **403 `err.nameLocked`**。
+  - ④ 外部接口永远不能移出所有者；VP/MA 须「允许外部接口移出」生效（`botCanRemoveProtected`，社区设置没设过时回落 `BOT_REMOVE_PROTECTED`）。
+  - ⑤ 孤儿账号（被踢出社区的账号）再被同步时**无条件接回**（200 + `reattached:true`，不再有 `BOT_ADOPT_ORPHAN` 开关）。
+  - ⑥ 身份显示名随登录后的社区快照（`guild.roleNames`）下发，**不再写进公开的 `/i18n.js`**。
+- 接口变化（SeAT 插件已同步适配）：
+  - `POST /api/v1/groups` 改为 `{groups:[{id?,name}]}`（返回全部组与 `created` / `renamed`）。
+  - `POST /api/v1/role-names` 改为 `{roleNames:{…}}`（重名 409 `err.roleNameDuplicate`）。
+  - `GET /api/v1/voice-logs` 改为 `?after=<seq>&limit=` → `{logs:[{seq,…}]}`。
+  - `POST /api/v1/rooms/:id/access` 以上游 §3.16 为底（`err.seeNeedHidden` / `err.hiddenNeedRole`），并保留我们的三级深度语义。
+- 环境变量的新角色：`NAME_LOCKED` / `EVE_BIND_LOCKED` / `BOT_REMOVE_PROTECTED` 变成**社区设置没设过时的默认值**（`externalPolicyOf`，见 `overlay/server/external-policy.mjs`）；站长在「社区设置 → 外部接管策略」里勾选 / 取消后以社区设置为准，界面显示的是生效值。显式取消（false）现在能正确落库（修了上游 `Boolean(undefined)===false` 被当成「没变」的问题，见 `overlay/server/rooms.mjs`）。`BOT_ADOPT_ORPHAN` 不再被识别（写在 .env 里无害）；`BOT_DELETE_ORPHAN` 与上游同名同义。
+- 保留的独有功能：三级频道、位置隐私（含「看人数」组永远只给本组成员看）、连接记录、作战通知外推、EVE 头像、监听上限、组内喊话 / 分层喊话、`BOT_MANAGE_PROTECTED` 整套（`members:admin`、`POST /api/v1/guild/owner`）、`botTokens` 只给站点站长、`MEMBER_MAX`、`EXTERNAL_PASSWORD_ONLY`。
+- 运维：上游 v0.7.0 没有改库结构（`store.mjs` 只多一条按 rowid 的查询），回滚到 `0.6.1-seat25` 不需要还原数据库；SFU 二进制与上游官方逐字节相同（`Cargo.lock --locked`，sha256 `2954225981fda1c8f2aee68bee177c5e28bbd31222abbe31e7086dd9b24ea1ca`）。
+- 测试：新增 `rules-and.sh`（AND / 可见独占 / 站长恒可见）、`external-policy.sh`（社区设置压过环境变量、所有者永不可移出）；改写 `groups.sh` / `role-names.sh` / `newfeat.sh`（voice-logs）/ `orphan.sh`；`tests/e2e/rolenames.mjs` 改为核对「字典里不含自定义名 + 快照里有」；`group-shout.sh`、`e2e/groupshout.sh` 改用上游 groups 接口。非 SFU 脚本 28 个，SFU 脚本与真浏览器 e2e 全部通过。
 
 ## 2026-12-06 — `0.6.1-seat25`（改为从上游源码自编，不再基于官方镜像）
 

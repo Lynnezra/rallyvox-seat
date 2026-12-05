@@ -104,13 +104,17 @@ export const maxGroups = 100;
 export const inGroups = (member, room) => Boolean(room.allowedGroups?.some(id => member.groups?.includes(id)));
 // 达到频道最低身份(没设则不限)
 const meetsRole = (member, room) => !room.minRole || rank(member.role) <= rank(room.minRole);
-// [fork] 频道的「可见」与「看人数」规则（与「进入」规则 minRole / allowedGroups 相互独立）：{ 最低身份, 权限组 } 任一命中即通过，都没设 = 该规则未启用。
-// seeMinRole / seeGroups：谁能看到这个隐藏频道（可以只看得见、进不去）；peekMinRole / peekGroups：谁能看到频道里有几个人、有谁
-export const passesRule = (member, minRole, groups) => Boolean(member) && Boolean((minRole && rank(member.role) >= 0 && rank(member.role) <= rank(minRole)) || groups?.some(id => member.groups?.includes(id)));
-export const hasSeeRule = room => Boolean(room?.seeMinRole || room?.seeGroups?.length);
-export const hasPeekRule = room => Boolean(room?.peekMinRole || room?.peekGroups?.length);
-// 密室组:被任一隐藏频道的 allowedGroups / seeGroups,或任一频道的 peekGroups 引用
-export const isSecretGroup = (groupId, rooms) => rooms.some(room => (room.hidden && (room.allowedGroups?.includes(groupId) || room.seeGroups?.includes(groupId))) || room.peekGroups?.includes(groupId));
+// 频道的三条独立规则,每条都是「最低身份 + 权限组(持有其一)」:进入 minRole / allowedGroups;
+// 可见 seeMinRole / seeGroups(只对隐藏频道生效,可以看得见、进不去);看人数 peekMinRole / peekGroups(覆盖社区级 peekMinRole)
+// 设了的条件都要满足(与进入规则一致);两项都没设时人人满足,规则是否启用用 hasSeeRule / hasPeekRule 判断
+export const passesRule = (member, minRole, groups) => Boolean(member) && (!minRole || rank(member.role) <= rank(minRole)) && (!groups?.length || groups.some(id => member.groups?.includes(id)));
+export const hasSeeRule = room => Boolean(room.seeMinRole || room.seeGroups?.length);
+export const hasPeekRule = room => Boolean(room.peekMinRole || room.peekGroups?.length);
+// 频道三条规则引用到的全部权限组
+export const ruleGroups = room => [...(room.allowedGroups || []), ...(room.seeGroups || []), ...(room.peekGroups || [])];
+// [fork] 密室组取并集(只能更严):隐藏频道的三条规则(进入 / 可见 / 看人数)引用的组,加上任意频道的看人数组。
+// 后者是位置隐私所需:非隐藏频道也能设 peekGroups,不能让组名反推出谁在看人数。
+export const isSecretGroup = (groupId, rooms) => rooms.some(room => (room.hidden && ruleGroups(room).includes(groupId)) || room.peekGroups?.includes(groupId));
 // 增删改权限组定义:OW / VP(站长另由服务端放行)
 export const canManageGroups = member => Boolean(member) && rank(member.role) >= 0 && rank(member.role) <= rank('vp');
 // 给成员分配 / 撤销某个组:OW 任意;VP 普通组与自己已持有的密室组;MA 只能动普通组(站长另由服务端放行)
@@ -127,8 +131,7 @@ export const isTemp = member => Boolean(member?.temp);
 function enterRule(member, room, guild) {
   if (member.temp) return room.id === member.temp.roomId;
   if (guild?.guestsReceptionOnly && member.role === 'guest' && room.id !== guild.reception) return false;
-  if (room?.allowedGroups?.length) return manages(member, room) || (meetsRole(member, room) && inGroups(member, room));
-  return !room?.minRole || manages(member, room) || rank(member.role) <= rank(room.minRole);
+  return manages(member, room) || passesRule(member, room.minRole, room.allowedGroups);
 }
 // 进频道校验:隐藏频道(或其上级是隐藏频道)须先看得到;rooms 是该社区的全部频道,不传时只看频道本身的隐藏标记
 export const canEnter = (member, room, guild, rooms) => canSeeRoom(member, room, guild, rooms) && enterRule(member, room, guild);
@@ -143,8 +146,8 @@ export function canSeeRoom(member, room, guild, rooms) {
   const parent = room.parent && rooms?.find(item => item.id === room.parent);
   if (parent && !canSeeRoom(member, parent, guild, rooms)) return false;
   if (!room.hidden) return true;
-  // [fork] 「可见」规则独立于「进入」规则：命中者看得见这个隐藏频道（不一定进得去）；没命中的仍按下面的进入规则
-  if (passesRule(member, room.seeMinRole, room.seeGroups)) return true;
+  // 设了可见规则:只按它判断(与进入规则无关),OW 兜底、管理者不走后门
+  if (hasSeeRule(room)) return Boolean(member) && (member.role === 'owner' || passesRule(member, room.seeMinRole, room.seeGroups));
   // 按组隐藏的密室:只有 OW 兜底,其余(含 VP / MA)须持有其中一组并达到最低身份
   if (room.allowedGroups?.length) return Boolean(member) && (member.role === 'owner' || (meetsRole(member, room) && inGroups(member, room)));
   if (room.minRole === 'owner' || room.minRole === 'vp') return Boolean(member) && rank(member.role) <= rank(room.minRole);
@@ -154,13 +157,12 @@ export function canSeeRoom(member, room, guild, rooms) {
 export const canSeeCounts = (member, guild) => !guild?.countMinRole || Boolean(member && rank(member.role) <= rank(guild.countMinRole));
 // 成员总数与各分组人数:没设 countMinRole 时沿用 MA 及以上可见
 export const canSeeTotal = (member, guild) => (guild?.countMinRole ? canSeeCounts(member, guild) : isGlobal(member?.role));
-// 能否看到某频道里有哪些人在语音:须看得到该频道;自己所在的频道总能看;管理者看得到自己管辖的非隐藏频道
-// (peekMinRole 为 owner / vp 时 MA 不走这条后门);其余按 peekMinRole,没设则不限
+// 能否看到某频道里有哪些人在语音:须看得到该频道;自己所在的频道总能看;频道设了看人数规则时只按它(OW 兜底、管理者不走后门);
+// 否则管理者看得到自己管辖的非隐藏频道(peekMinRole 为 owner / vp 时 MA 不走这条后门),其余按 peekMinRole,没设则不限
 export function canPeekRoom(member, room, guild, rooms) {
   if (!canSeeRoom(member, room, guild, rooms)) return false;
   if (member.room === room.id) return true;
-  // [fork] 频道自带「看人数」规则：命中者与管理该频道的人可看，其余一律看不到人数和成员，不再回落到社区级 peekMinRole
-  if (hasPeekRule(room)) return passesRule(member, room.peekMinRole, room.peekGroups) || manages(member, room);
+  if (hasPeekRule(room)) return member.role === 'owner' || passesRule(member, room.peekMinRole, room.peekGroups);
   const strict = guild?.peekMinRole === 'owner' || guild?.peekMinRole === 'vp';
   if (manages(member, room) && !room.hidden && !(strict && isGlobal(member.role))) return true;
   return !guild?.peekMinRole || rank(member.role) <= rank(guild.peekMinRole);
