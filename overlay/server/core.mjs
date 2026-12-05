@@ -746,6 +746,12 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const visibleRooms = skip.messages || new Set(shared.rooms.filter(room => canEnter(self, room, shared.guild, shared.rooms)).map(room => room.id));
   // 防间谍:本人看不到的频道与语音位置不下发
   const privacy = privacyView(self, lookup);
+  // 成员列表隐私：普通人只看得到谁在线，看不到别人在哪个频道；自己与同一频道的人例外，管理员（MA+ / 站长）照旧。
+  const hideMemberRooms = !isGlobal(self.role) && !user?.superAdmin;
+  const members = (privacy?.members ?? shared.members).map(member => {
+    if (!hideMemberRooms || member.id === self.id || (self.room && member.room === self.room)) return member;
+    return masked(member);
+  });
   const messages = skip.messages ? undefined : g.messages.filter(item => visibleRooms.has(item.room));
   // 黑名单只给 MA 及以上看,不下发设备指纹与账号 id
   const bans = isGlobal(self?.role) && !skip.bans ? g.bans.map(banView) : undefined;
@@ -766,7 +772,7 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const botTokens = user?.superAdmin ? (g.settings.botTokens || []).map(({ hash, ...entry }) => entry) : undefined;
   // 同设备多号提示:只给本社区 MA+,只有成员 id
   const altUserIds = isGlobal(self?.role) ? altGroups(g).ids : undefined;
-  return { ...shared, ...(privacy && { rooms: privacy.rooms, members: privacy.members, groups: privacy.groups }), member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
+  return { ...shared, ...(privacy && { rooms: privacy.rooms, groups: privacy.groups }), members, member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
 }
 
 export const sharedLists = ['members', 'rooms'];
