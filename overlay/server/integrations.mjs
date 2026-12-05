@@ -224,9 +224,11 @@ const roleLabelKeys = { owner: ['role.owner', 'role.owner.short'], vp: ['role.vp
 // 覆盖了就会让追上游很痛苦),而是和身份显示名一样,由服务端在 /i18n.js 末尾追加 Object.assign(zh / en, …)。静态文案,所有人一样
 const forkStrings = {
   zh: { 'ui.botScopeAdmin': '管理管理层(OW/VP/MA)身份与密码（服务器需开启 BOT_MANAGE_PROTECTED）', 'app.bot.scope.members:admin': '管理层',
-    'app.account.externalManaged': '此账号由 SeAT 管理：请到 SeAT 的「我的 RallyVox」页修改用户名和密码。' },
+    'app.account.externalManaged': '此账号由 SeAT 管理：请到 SeAT 的「我的 RallyVox」页修改用户名和密码。',
+    'app.profile.avatarManaged': '头像由 SeAT 同步，使用你 EVE 主角色的肖像。' },
   en: { 'ui.botScopeAdmin': 'Manage admin (OW/VP/MA) roles and passwords (the server needs BOT_MANAGE_PROTECTED)', 'app.bot.scope.members:admin': 'Admins',
-    'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.' },
+    'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
+    'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT)." },
 };
 const forkStringsSnippet = `\n// [fork] seat13 的界面文案\n{ Object.assign(zh, ${JSON.stringify(forkStrings.zh)}); Object.assign(en, ${JSON.stringify(forkStrings.en)}); }\n`;
 export const i18nSnippet = roleNames => roleLabelsSnippet(roleNames) + forkStringsSnippet;

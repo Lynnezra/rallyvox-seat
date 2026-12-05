@@ -331,6 +331,9 @@ export const zh = {
   'log.botTransferOwner': '外部接口转让频道所有者给',
   'notice.botPasswordProtected': 'SeAT 重置了 {name} 的登录密码。',
   'notice.botRoleProtected': 'SeAT 刚刚把 {name} 设为 {role}。',
+  // seat21：EVE 主角色肖像当头像
+  'err.avatarManaged': '头像由 SeAT 同步的 EVE 主角色肖像决定，不能自己上传。',
+  'err.avatarFetch': '头像暂时取不到，稍后再试。',
 };
 
 export const en = {
@@ -664,4 +667,7 @@ export const en = {
   'log.botTransferOwner': 'API transferred channel ownership to:',
   'notice.botPasswordProtected': 'SeAT reset the sign-in password of {name}.',
   'notice.botRoleProtected': 'SeAT just set {name} to {role}.',
+  // seat21: EVE main character portrait as avatar
+  'err.avatarManaged': "Your avatar is your EVE main character's portrait and can't be changed here.",
+  'err.avatarFetch': 'Avatar is temporarily unavailable.',
 };

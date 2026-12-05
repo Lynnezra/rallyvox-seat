@@ -1,4 +1,5 @@
 // 核心:配置与存储、在线态与推送、HTTP / 安全通用工具(各领域模块只依赖本文件、sfu.mjs 与 public/model.js)
+// [fork] EVE_AVATAR=1：成员头像 = EVE 主角色的肖像（publicMember / accountView 里的 avatar 优先用 portrait.mjs 的 avatarId()，头像 URL 不含角色 id）
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { membershipKeys, openStore } from '../store.mjs';
@@ -7,6 +8,7 @@ import { sendMail, smtpInfo } from './smtp.mjs';
 import { t, termFor } from '../public/i18n.js';
 import { activeSeconds, externalManagedBy, levelOf } from '../public/model.js';
 import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
+import { avatarId, managed } from './portrait.mjs';
 
 export const host = process.env.HOST || '127.0.0.1';
 export const port = Number(process.env.PORT || 7419);
@@ -510,7 +512,7 @@ export function publicMember(member) {
     room: here?.room ?? null, talking: here?.talking ?? null, priority: Boolean(here?.priority),
     // 正在旁听的频道:公开给所有人(被旁听的频道里看得到是谁在听)
     listening: here?.listening || [],
-    avatar: member.avatar ?? null, bio: member.bio || '', tags: member.tags || [], nameColor: member.nameColor || '',
+    avatar: avatarId(member) ?? member.avatar ?? null, bio: member.bio || '', tags: member.tags || [], nameColor: member.nameColor || '',
     // 横向权限组 id(本社区);防间谍分桶时剔除看不到的密室组(见 privacyView)
     groups: member.groups || [],
     // 临时访客:界面打「临」标签并在悬停里给到期时间;绑定的频道 id 只给本人(见 snapshot)
@@ -702,8 +704,8 @@ export function voiceOf(userId, viewGuildId) {
 // 只影响有外部身份的账号;站长(即使绑了外部身份)、手工账号不受影响(判定见 model.js 的 externalManagedBy)。这里算出的布尔随快照下发给本人,前端据此隐藏「账号与安全」的输入项
 export const externalManaged = user => externalManagedBy(process.env.EXTERNAL_PASSWORD_ONLY === '1', user);
 // 全局账号的本人视图:未登录为 null;外部身份(含小号)只给本人
-const accountView = user => user && { id: user.id, username: user.username || null, name: user.name, avatar: user.avatar ?? null, bio: user.bio || '', tags: user.tags || [], nameColor: user.nameColor || '',
-  superAdmin: Boolean(user.superAdmin), hasPassword: Boolean(user.passwordHash), identities: user.identities || [], email: user.email || null, temp: Boolean(user.temp), externalManaged: externalManaged(user) };
+const accountView = user => user && { id: user.id, username: user.username || null, name: user.name, avatar: avatarId(user) ?? user.avatar ?? null, bio: user.bio || '', tags: user.tags || [], nameColor: user.nameColor || '',
+  superAdmin: Boolean(user.superAdmin), hasPassword: Boolean(user.passwordHash), identities: user.identities || [], email: user.email || null, temp: Boolean(user.temp), externalManaged: externalManaged(user), avatarManaged: managed(user) };
 export const canCreateGuild = user => Boolean(user && (user.superAdmin || allowUserCreateGuild()));
 
 // 同设备多号:只在本社区成员范围内,把用过同一设备(账号 devices 里的 SHA-256 指纹,空值不算)的成员并成连通分量,每组至少 2 人;

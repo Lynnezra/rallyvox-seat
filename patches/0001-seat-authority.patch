@@ -1,11 +1,12 @@
 --- a/public/app/dialogs.js
 +++ b/public/app/dialogs.js
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
 +// [fork] 本文件在上游 v0.6.1 基础上只改了一处：成员资料卡里给 MA 及以上多一栏「连接」（IP 与客户端，按需拉取 /api/member-connection；服务端 CONNECTION_LOG=1 才有数据；AGPL-3.0 §5 修改声明）
++// [fork] EVE_AVATAR=1：编辑资料弹窗里，头像由 SeAT 同步的 EVE 主角色决定的账号隐藏「更换头像」按钮、把提示换成 app.profile.avatarManaged；关闭再打开恢复（其它账号 / 开关关时不受影响）
  // 独立弹窗:资料卡与编辑资料、社区设置中心(资料与主色、准入与邀请、黑名单与管理日志)、频道新建 / 设置 / 分享、身份更换、重置密码、个人设置中心(语音与按键绑定、外观)、站长管理
  import { assignable, canAssignGroup, canEnter, canManageGroups, canSetListenFrom,canShout, isGlobal, manages, modes, rank, roles, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
  import { t, termFor } from '../i18n.js';
-@@ -651,7 +652,7 @@
+@@ -651,7 +653,7 @@
      if (card.hidden) return;
      const member = members().find(item => item.id === card.dataset.target);
      if (!member) return closeProfile();
@@ -14,7 +15,7 @@
      setText(card.querySelector('.pc-meta'), [location, talkLabel(member)].filter(Boolean).join(' · ') + (member.joinedAt ? tr('app.profile.joined', { date: ctx.joinedDate.format(member.joinedAt) }) : ''));
      const listening = member.room && member.room === ctx.state.member?.room && member.id !== ctx.state.member.id;
      card.querySelector('.volume')?.toggleAttribute('hidden', !listening);
-@@ -680,6 +681,7 @@
+@@ -680,6 +682,7 @@
        <small class="pc-meta"></small>
        ${ctx.state.altUserIds?.includes(member.id) ? `<button class="text-button pc-alts" type="button" data-pc="alts">${tr('app.alts.profileHint')}</button>` : ''}
        ${!self && isGlobal(ctx.state.member?.role) && ctx.state.plugins?.eve?.enabled ? '<details class="pc-eve" hidden></details>' : ''}
@@ -22,7 +23,7 @@
        <span class="quality"></span>
        ${ctx.coarse && !self ? ctx.memberVolume(member) : ''}
        <div class="pc-actions${self ? " self" : ""}">${self ? `${ctx.state.account?.temp ? '' : `<button class="button primary" type="button" data-pc="edit">${tr("app.profile.edit")}</button>`}<button class="button danger" type="button" data-pc="logout">${tr('ui.logout')}</button>` : ''}${!self && ctx.state.member && !ctx.state.account?.temp && !member.temp ? `<button class="button" type="button" data-pc="dm">${tr('app.member.dm')}</button>` : ''}${!self && menuItems(member).some(item => item.action !== 'dm') ? `<button class="button" type="button" data-pc="manage">${tr('app.profile.manage')}</button>` : ''}</div>
-@@ -688,7 +690,7 @@
+@@ -688,7 +691,7 @@
      card.hidden = false;
      renderProfileVoice();
      // 已绑定角色(含小号)只有 MA+ 能查,按需拉取
@@ -31,7 +32,7 @@
      if (section) api(`/api/member-identities?${new URLSearchParams({ member: id })}`).then(({ identities }) => {
        const list = identities.filter(item => item.provider === 'eve');
        if (!list.length || card.dataset.target !== id) return;
-@@ -696,6 +698,17 @@
+@@ -696,6 +699,17 @@
        section.hidden = false;
        positionProfile();
      }).catch(error => notify(error.message));
@@ -49,6 +50,18 @@
    }
    // 一行角色:[缩写] 角色名 + 主角色标记 + 可选操作按钮
    const eveRow = (item, actions = '') => `<div class="eve-item"><span class="truncate" title="${esc(item.allianceName ? `${item.corpName} / ${item.allianceName}` : item.corpName)}">${esc(`[${item.corpTicker}] ${item.name}`)}</span>${item.main ? `<span class="eve-main">${tr('app.eve.main')}</span>` : ''}${actions}</div>`;
+@@ -729,6 +743,11 @@
+     const form = $('#profile-form');
+     avatarData = null;
+     $('#avatar-preview').outerHTML = avatar({ ...self, talking: null }, 'big').replace('class="avatar', 'id="avatar-preview" class="avatar');
++    // [fork] 头像由 EVE 主角色决定时：隐藏「更换头像」按钮、提示改为 SeAT 同步说明；关闭再打开按当前账号恢复
++    const managed = Boolean(ctx.state.account?.avatarManaged);
++    const edit = form.querySelector('.avatar-edit');
++    edit.querySelector('label.button').hidden = managed;
++    edit.querySelector('small').textContent = tr(managed ? 'app.profile.avatarManaged' : 'ui.imageHint');
+     form.elements.name.value = self.name;
+     form.elements.bio.value = self.bio || '';
+     form.elements.tags.value = (self.tags || []).join(',');
 --- a/public/app/integrations.js
 +++ b/public/app/integrations.js
 @@ -1,4 +1,5 @@
@@ -267,7 +280,7 @@
    'log.noticeUpdate': '公告:已更新',
    'log.noticeClear': '公告:已清除',
    'log.mode': '模式:{value}',
-@@ -310,6 +321,16 @@
+@@ -310,6 +321,19 @@
    'log.standaloneOff': '关闭独立门户模式',
    'notice.becameOwner': '{name} 已将「{guild}」的频道所有者转让给你。',
    'notice.ownerTransferred': '「{guild}」的频道所有者已转让给 {to},你的身份已变为总管理。',
@@ -281,10 +294,13 @@
 +  'log.botTransferOwner': '外部接口转让频道所有者给',
 +  'notice.botPasswordProtected': 'SeAT 重置了 {name} 的登录密码。',
 +  'notice.botRoleProtected': 'SeAT 刚刚把 {name} 设为 {role}。',
++  // seat21：EVE 主角色肖像当头像
++  'err.avatarManaged': '头像由 SeAT 同步的 EVE 主角色肖像决定，不能自己上传。',
++  'err.avatarFetch': '头像暂时取不到，稍后再试。',
  };
  
  export const en = {
-@@ -336,6 +357,7 @@
+@@ -336,6 +360,7 @@
    'err.memberMissing': 'Member not found.',
    'err.eveDisabled': 'EVE Online login is not enabled for this {term}.',
    'err.eveCharacter': 'That EVE character is not linked to your account.',
@@ -292,7 +308,7 @@
    'err.eveLastLogin': 'This is your only way to sign in. Set a username and password in Account and security before unlinking it.',
    'err.eveUnbindLeave': 'After this change none of your characters would qualify for this {term}, so it was cancelled.',
    'err.eveScope': 'Pick a top-level channel for channel admin rules.',
-@@ -348,7 +370,9 @@
+@@ -348,7 +373,9 @@
    'err.botScope': "This API token doesn't have permission for that.",
    'err.botRate': 'Too many API calls. Try again shortly.',
    'err.botProtectedRole': "Owners, vice presidents and global admins can't be managed through the API.",
@@ -302,7 +318,7 @@
    'err.botTokenLimit': 'You can have up to 10 API tokens. Revoke one you no longer use first.',
    'err.dmPeer': 'Invalid direct message recipient.',
    'err.fileMissing': 'File not found.',
-@@ -374,6 +398,7 @@
+@@ -374,6 +401,7 @@
    'err.connection': 'The live connection is not ready yet.',
    'err.guestReception': 'Guests can only join the reception channel. Ask a moderator for a role.',
    'err.roomRole': 'You need the {role} role or higher to join {room}.',
@@ -310,7 +326,7 @@
    'err.roomCooldown': 'You were removed from {room}. You can rejoin in {minutes} min.',
    'err.joinVoice': 'Join a voice channel first.',
    'err.guestListen': 'Guests can only talk in the reception channel.',
-@@ -463,6 +488,8 @@
+@@ -463,6 +491,8 @@
    'err.groupName': 'Enter a name for the access group.',
    'err.groupDuplicate': 'An access group with this name already exists.',
    'err.groupLimit': 'You can have at most {max} access groups.',
@@ -319,7 +335,7 @@
    'err.groupMissing': 'Access group not found.',
    'err.groupInUse': 'A channel is still limited to this access group. Remove it in the channel settings first.',
    'err.moderate': 'Your role cannot manage this member.',
-@@ -517,6 +544,7 @@
+@@ -517,6 +547,7 @@
    'log.botSyncBatch': 'API batch sync: {created} created, {updated} role changes',
    'log.groupCreate': 'created access group',
    'log.groupRename': 'renamed access group',
@@ -327,7 +343,7 @@
    'log.groupDelete': 'deleted access group',
    'log.memberGroups': 'changed access groups of',
    'log.groupsAdded': 'added: {value}',
-@@ -525,6 +553,10 @@
+@@ -525,6 +556,10 @@
    'log.roomGroupsClear': 'access group limit removed',
    'log.botKick': 'API removed a member from the {term}:',
    'log.botActivate': 'API issued a sign-in link for:',
@@ -338,7 +354,7 @@
    'log.noticeUpdate': 'Announcement updated',
    'log.noticeClear': 'Announcement cleared',
    'log.mode': 'Mode: {value}',
-@@ -622,4 +654,14 @@
+@@ -622,4 +657,17 @@
    'log.standaloneOff': 'disabled standalone portal mode',
    'notice.becameOwner': '{name} transferred ownership of {guild} to you.',
    'notice.ownerTransferred': 'Ownership of {guild} has been transferred to {to}. Your role is now Head Admin.',
@@ -352,6 +368,9 @@
 +  'log.botTransferOwner': 'API transferred channel ownership to:',
 +  'notice.botPasswordProtected': 'SeAT reset the sign-in password of {name}.',
 +  'notice.botRoleProtected': 'SeAT just set {name} to {role}.',
++  // seat21: EVE main character portrait as avatar
++  'err.avatarManaged': "Your avatar is your EVE main character's portrait and can't be changed here.",
++  'err.avatarFetch': 'Avatar is temporarily unavailable.',
  };
 --- a/public/index.html
 +++ b/public/index.html
@@ -707,7 +726,12 @@
 +}
 --- a/server/core.mjs
 +++ b/server/core.mjs
-@@ -5,8 +5,8 @@
+@@ -1,12 +1,14 @@
+ // 核心:配置与存储、在线态与推送、HTTP / 安全通用工具(各领域模块只依赖本文件、sfu.mjs 与 public/model.js)
++// [fork] EVE_AVATAR=1：成员头像 = EVE 主角色的肖像（publicMember / accountView 里的 avatar 优先用 portrait.mjs 的 avatarId()，头像 URL 不含角色 id）
+ import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+ import { dirname, join, resolve } from 'node:path';
+ import { membershipKeys, openStore } from '../store.mjs';
  import { runOnlineBackup } from './backup.mjs';
  import { sendMail, smtpInfo } from './smtp.mjs';
  import { t, termFor } from '../public/i18n.js';
@@ -715,10 +739,11 @@
 -import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
 +import { activeSeconds, externalManagedBy, levelOf } from '../public/model.js';
 +import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
++import { avatarId, managed } from './portrait.mjs';
  
  export const host = process.env.HOST || '127.0.0.1';
  export const port = Number(process.env.PORT || 7419);
-@@ -22,6 +22,11 @@
+@@ -22,6 +24,11 @@
  export const setupToken = createHash('sha256').update(`rallyvox-setup-v1:${ownerCode}`).digest('hex').slice(0, 32);
  const iceServers = JSON.parse(process.env.ICE_SERVERS || '[]');
  export const trustProxy = process.env.TRUST_PROXY === '1';
@@ -730,7 +755,16 @@
  // 强制所有语音走 TURN 中继,适合跨国或严格防火墙(站长面板可覆盖,见下方 turnConfig)
  const envRelayOnly = process.env.ICE_RELAY_ONLY === '1';
  // 同主域多频道切换(可选,默认关闭):几个实例部署在同一主域的不同子域名下时,前端据此写跨子域名的书签 Cookie(rv_guilds)。
-@@ -542,10 +547,10 @@
+@@ -505,7 +512,7 @@
+     room: here?.room ?? null, talking: here?.talking ?? null, priority: Boolean(here?.priority),
+     // 正在旁听的频道:公开给所有人(被旁听的频道里看得到是谁在听)
+     listening: here?.listening || [],
+-    avatar: member.avatar ?? null, bio: member.bio || '', tags: member.tags || [], nameColor: member.nameColor || '',
++    avatar: avatarId(member) ?? member.avatar ?? null, bio: member.bio || '', tags: member.tags || [], nameColor: member.nameColor || '',
+     // 横向权限组 id(本社区);防间谍分桶时剔除看不到的密室组(见 privacyView)
+     groups: member.groups || [],
+     // 临时访客:界面打「临」标签并在悬停里给到期时间;绑定的频道 id 只给本人(见 snapshot)
+@@ -542,10 +549,10 @@
    return cache.get(key);
  }
  // 看不到的频道 id 也不能经旁听、喊话目标、频道监听来源漏出去
@@ -743,7 +777,7 @@
    const { shared } = lookup;
    const { guild, rooms } = shared;
    // 临时访客:只下发绑定的 1 个频道(去掉上级关系)与此刻在该频道语音里的成员(另含本人),不下发权限组、旁听与管辖频道
-@@ -559,13 +564,15 @@
+@@ -559,13 +566,15 @@
      }
      return lookup.views.get(key);
    }
@@ -762,7 +796,7 @@
    let view = lookup.views.get(key);
    if (view) return view;
    const seen = new Set(rooms.filter(room => canSeeRoom(self, room, guild, rooms)).map(room => room.id));
-@@ -573,7 +580,9 @@
+@@ -573,7 +582,9 @@
    const visibleRooms = rooms.filter(room => seen.has(room.id))
      .map(room => (room.listenFrom?.some(id => !seen.has(id)) ? { ...room, listenFrom: room.listenFrom.filter(id => seen.has(id)) } : room));
    // 看不到的密室组(只被看不到的隐藏频道引用、本人也不持有)不下发:组定义与成员身上的组 id 一并剔除,免得借组 id 推出密室与其成员
@@ -773,7 +807,7 @@
    const hide = new Set([...lookup.secret].filter(id => !shown.has(id)));
    const members = shared.members.map(member => {
      // 不在语音里的、在看得到且窥视得到的频道里的照常;正在向本人听得到的频道说话(喊话、单向监听、旁听)且所在频道看得到的,保留说话态
-@@ -587,6 +596,35 @@
+@@ -587,6 +598,35 @@
    return view;
  }
  
@@ -809,7 +843,7 @@
  // 日志涉及的频道(roomIds)与权限组(groupIds);写日志时其中有隐藏频道(含上级隐藏)或私密组就记 secret:
  // 这些频道 / 组以后被删了,无从判断查看者能否看到,带 secret 的日志就只给 OW 与站长
  export function logMeta(g, roomIds = [], groupIds = []) {
-@@ -649,7 +687,7 @@
+@@ -649,7 +689,7 @@
    // 跨社区浏览时另给 prioritySpeakers:语音所在社区里此刻我听得到的优先发言者(喊话 / 广播 / 开着优先发言的频道管理者),前端据此压低其余人的音量。
    // 只在跨社区时算(同社区时前端按成员表自己算),免得每次推送都给每个在线的人扫一遍在线表
    if (viewGuildId !== undefined && viewGuildId !== g.id) {
@@ -818,7 +852,7 @@
      view.prioritySpeakers = [];
      for (const [id, other] of presence) {
        if (!other.talking || other.guildId !== g.id || id === userId) continue;
-@@ -660,9 +698,12 @@
+@@ -660,9 +700,12 @@
    }
    return view;
  }
@@ -826,13 +860,14 @@
 +// 只影响有外部身份的账号;站长(即使绑了外部身份)、手工账号不受影响(判定见 model.js 的 externalManagedBy)。这里算出的布尔随快照下发给本人,前端据此隐藏「账号与安全」的输入项
 +export const externalManaged = user => externalManagedBy(process.env.EXTERNAL_PASSWORD_ONLY === '1', user);
  // 全局账号的本人视图:未登录为 null;外部身份(含小号)只给本人
- const accountView = user => user && { id: user.id, username: user.username || null, name: user.name, avatar: user.avatar ?? null, bio: user.bio || '', tags: user.tags || [], nameColor: user.nameColor || '',
+-const accountView = user => user && { id: user.id, username: user.username || null, name: user.name, avatar: user.avatar ?? null, bio: user.bio || '', tags: user.tags || [], nameColor: user.nameColor || '',
 -  superAdmin: Boolean(user.superAdmin), hasPassword: Boolean(user.passwordHash), identities: user.identities || [], email: user.email || null, temp: Boolean(user.temp) };
-+  superAdmin: Boolean(user.superAdmin), hasPassword: Boolean(user.passwordHash), identities: user.identities || [], email: user.email || null, temp: Boolean(user.temp), externalManaged: externalManaged(user) };
++const accountView = user => user && { id: user.id, username: user.username || null, name: user.name, avatar: avatarId(user) ?? user.avatar ?? null, bio: user.bio || '', tags: user.tags || [], nameColor: user.nameColor || '',
++  superAdmin: Boolean(user.superAdmin), hasPassword: Boolean(user.passwordHash), identities: user.identities || [], email: user.email || null, temp: Boolean(user.temp), externalManaged: externalManaged(user), avatarManaged: managed(user) };
  export const canCreateGuild = user => Boolean(user && (user.superAdmin || allowUserCreateGuild()));
  
  // 同设备多号:只在本社区成员范围内,把用过同一设备(账号 devices 里的 SHA-256 指纹,空值不算)的成员并成连通分量,每组至少 2 人;
-@@ -705,6 +746,9 @@
+@@ -705,6 +748,9 @@
    const visibleRooms = skip.messages || new Set(shared.rooms.filter(room => canEnter(self, room, shared.guild, shared.rooms)).map(room => room.id));
    // 防间谍:本人看不到的频道与语音位置不下发
    const privacy = privacyView(self, lookup);
@@ -842,7 +877,7 @@
    const messages = skip.messages ? undefined : g.messages.filter(item => visibleRooms.has(item.room));
    // 黑名单只给 MA 及以上看,不下发设备指纹与账号 id
    const bans = isGlobal(self?.role) && !skip.bans ? g.bans.map(banView) : undefined;
-@@ -721,7 +765,8 @@
+@@ -721,7 +767,8 @@
    const alerts = skip.alerts ? undefined : g.alerts.filter(alert => alertVisible(alert, self) && Date.now() - alert.at < 86_400_000).map(alert => alertView(alert, self));
    const webhooks = isGlobal(self?.role) ? (g.settings.webhooks || []).map(webhookView) : undefined;
    // 外部接口令牌只给 MA+,不下发哈希
@@ -852,7 +887,7 @@
    // 同设备多号提示:只给本社区 MA+,只有成员 id
    const altUserIds = isGlobal(self?.role) ? altGroups(g).ids : undefined;
    return { ...shared, ...(privacy && { rooms: privacy.rooms, members: privacy.members, groups: privacy.groups }), member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
-@@ -783,8 +828,11 @@
+@@ -783,8 +830,11 @@
    const g = spot && guildData(spot.guildId);
    const room = g?.rooms.find(item => item.id === spot.room);
    if (!room) return { room: null, members: [] };
@@ -920,7 +955,7 @@
    const hit = eve.evaluate(cfg, [identity], g.rooms);
    if (!hit && cfg.unmatched !== 'guest') eveFail('notAllowed');
    const base = cfg.syncNickname ? eve.nickname(identity) : [...character.name].slice(0, 128).join('');
-@@ -176,21 +190,73 @@
+@@ -176,21 +190,75 @@
  }, Number(process.env.EVE_SYNC_MS) || 3_600_000).unref();
  
  // ===== 外部管理 Bot API(/api/v1/*):Bearer 令牌鉴权,供 Alliance Auth、SeAT、Neucore 等外部系统调用 =====
@@ -959,9 +994,11 @@
 +// 覆盖了就会让追上游很痛苦),而是和身份显示名一样,由服务端在 /i18n.js 末尾追加 Object.assign(zh / en, …)。静态文案,所有人一样
 +const forkStrings = {
 +  zh: { 'ui.botScopeAdmin': '管理管理层(OW/VP/MA)身份与密码（服务器需开启 BOT_MANAGE_PROTECTED）', 'app.bot.scope.members:admin': '管理层',
-+    'app.account.externalManaged': '此账号由 SeAT 管理：请到 SeAT 的「我的 RallyVox」页修改用户名和密码。' },
++    'app.account.externalManaged': '此账号由 SeAT 管理：请到 SeAT 的「我的 RallyVox」页修改用户名和密码。',
++    'app.profile.avatarManaged': '头像由 SeAT 同步，使用你 EVE 主角色的肖像。' },
 +  en: { 'ui.botScopeAdmin': 'Manage admin (OW/VP/MA) roles and passwords (the server needs BOT_MANAGE_PROTECTED)', 'app.bot.scope.members:admin': 'Admins',
-+    'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.' },
++    'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
++    'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT)." },
 +};
 +const forkStringsSnippet = `\n// [fork] seat13 的界面文案\n{ Object.assign(zh, ${JSON.stringify(forkStrings.zh)}); Object.assign(en, ${JSON.stringify(forkStrings.en)}); }\n`;
 +export const i18nSnippet = roleNames => roleLabelsSnippet(roleNames) + forkStringsSnippet;
@@ -996,7 +1033,7 @@
  // Bot 看到的黑名单条目:不含设备指纹
  const botBan = ban => ({ id: ban.id, name: ban.name, userId: ban.userId || null, externalIds: ban.externalIds || [], reason: ban.reason || '', by: ban.by || '', at: ban.at });
  
-@@ -224,6 +290,7 @@
+@@ -224,6 +292,7 @@
  
  // 仅认 Authorization: Bearer;按令牌限流;最近使用时间距上次记录超过 5 分钟才写库
  function botAuth(req) {
@@ -1004,7 +1041,7 @@
    const raw = /^Bearer (\S+)$/.exec(req.headers.authorization || '')?.[1];
    const hash = raw && Buffer.from(digest(raw));
    let g;
-@@ -263,12 +330,19 @@
+@@ -263,12 +332,19 @@
  
  // 单条成员同步的校验与计算(sync 与 sync-batch 共用):在工作副本 members 上算出结果,不写库、不推送;不合法直接 reject。
  // 批量时逐条调用,后一条看得到前一条刚建 / 改的成员(同批重名、重复外部身份不会撞库)
@@ -1026,7 +1063,7 @@
    let scope;
    if (roles[input.role].scoped) {
      const room = g.rooms.find(item => item.id === input.scope);
-@@ -282,29 +356,48 @@
+@@ -282,29 +358,48 @@
      if (!Array.isArray(input.groups) || input.groups.length > maxGroups || input.groups.some(id => !(g.settings.groups || []).some(group => group.id === id))) reject(400, 'err.params');
      groups = [...new Set(input.groups)];
    }
@@ -1079,7 +1116,7 @@
    let next = guarded ? { ...existing } : { ...existing, role: input.role, scope };
    if (groups) next.groups = groups.length ? groups : undefined;
    // 还加入了别的社区(或是站长)的账号:只改本社区的身份,不动全局的昵称与外部身份
-@@ -314,11 +407,13 @@
+@@ -314,11 +409,13 @@
    const roleChanged = next.role !== existing.role || next.scope !== existing.scope;
    const removed = (existing.groups || []).filter(id => !next.groups?.includes(id));
    const groupsChanged = removed.length > 0 || (next.groups || []).some(id => !existing.groups?.includes(id));
@@ -1095,7 +1132,7 @@
  }
  // 同步写库之后的善后(只管本社区的语音):降为游客按游客处理;身份变了或被撤了组,收回说话态;已无权留在当前频道的移回接待频道
  function afterSync(g, results) {
-@@ -333,6 +428,23 @@
+@@ -333,6 +430,23 @@
    if (evict.length) evictUnwelcome(g, evict);
  }
  
@@ -1119,7 +1156,7 @@
  async function botRoute(req, res, path, searchParams, { token, g }) {
    const need = scope => token.scopes.includes(scope) || reject(403, 'err.botScope');
    const actor = { id: null, name: token.name, botId: token.id };
-@@ -354,9 +466,14 @@
+@@ -354,9 +468,14 @@
      const guild = guildView(g);
      return reply(res, 200, {
        guild: { name: guild.name, number: guild.number, reception: guild.reception, lang: guild.lang, timeZone: guild.timeZone },
@@ -1135,7 +1172,7 @@
      });
    }
    if (req.method === 'GET' && path === '/api/v1/members') {
-@@ -367,7 +484,10 @@
+@@ -367,7 +486,10 @@
      // 可叠加的过滤:online=1 只要在线的;room=<频道 id> 只要此刻在该语音频道里的(频道不存在时为空)
      const online = ['1', 'true'].includes(searchParams.get('online'));
      const room = searchParams.get('room');
@@ -1146,7 +1183,7 @@
        .filter(member => (!online || member.online) && (room === null || member.room === room));
      return reply(res, 200, { members: list });
    }
-@@ -394,18 +514,52 @@
+@@ -394,18 +516,52 @@
      const picked = since === null ? sorted.slice(-limit).reverse() : sorted.filter(log => log.at > since).slice(0, limit);
      return reply(res, 200, { logs: picked.map(({ id, at, actor, actorName, actionCode, action, targetName, detail }) => ({ id, at, actor, actorName, actionCode, action, targetName, detail })) });
    }
@@ -1200,7 +1237,7 @@
      notify();
      return reply(res, 200, { ok: true });
    }
-@@ -434,13 +588,64 @@
+@@ -434,13 +590,64 @@
    if (req.method !== 'POST') reject(404, 'err.notFound');
    // 批量同步放宽到 256 KB(100 人的身份列表),其余接口仍是默认 32 KB
    const input = await body(req, path === '/api/v1/members/sync-batch' ? 262_144 : 32_768);
@@ -1268,7 +1305,7 @@
        if (result.created) return reply(res, 201, { member: botMember(result.member), created: true });
        return reply(res, 200, { member: botMember(result.member), created: false, protected: result.guarded, ...(result.shared && { sharedAccount: true }) });
      }
-@@ -452,7 +657,7 @@
+@@ -452,7 +659,7 @@
        const done = [];
        const results = input.members.map((item, index) => {
          try {
@@ -1277,7 +1314,7 @@
            members = result.members;
            done.push(result);
            return { index, ok: true, created: result.created, protected: Boolean(result.guarded), ...(result.shared && { sharedAccount: true }), member: result.member };
-@@ -465,21 +670,96 @@
+@@ -465,21 +672,96 @@
        const latest = new Map(members.map(member => [member.id, member]));
        const created = done.filter(result => result.created).length;
        const roleChanges = new Set(done.filter(result => result.roleChanged).map(result => result.member.id)).size;
@@ -1377,7 +1414,7 @@
          notify();
          return reply(res, 201, { ban: botBan(ban), created: true });
        };
-@@ -517,6 +797,40 @@
+@@ -517,6 +799,40 @@
        notify();
        return reply(res, 200, { url: `${base}/api/auth/activate?token=${raw}`, expiresAt });
      }
@@ -1418,7 +1455,7 @@
      case '/api/v1/temp-links': {
        need('members:write');
        const link = createTempLink(g, actor, input);
-@@ -534,6 +848,23 @@
+@@ -534,6 +850,23 @@
        const alert = publishAlert(g, actor, { ...input, scope: input.scope ?? { type: 'all' } }, true, base);
        return reply(res, 201, { alert: alert.id });
      }
@@ -1442,7 +1479,7 @@
      default:
        reject(404, 'err.notFound');
    }
-@@ -639,9 +970,10 @@
+@@ -639,9 +972,10 @@
  };
  
  export const routes = {
@@ -1456,7 +1493,7 @@
      const list = g.settings.botTokens || [];
      const save = (botTokens, code, name) => persistGuild(g, withLog({ ...g, settings: { ...g.settings, botTokens } }, actor, code, null, name));
      if (input.revoke !== undefined) {
-@@ -663,6 +995,7 @@
+@@ -663,6 +997,7 @@
    },
    '/api/account/eve': ({ input, actor, g }) => {
      // 本人管理已绑定的 EVE 角色:设为主角色 / 解绑
@@ -1466,8 +1503,11 @@
      if (!target) reject(404, 'err.eveCharacter');
 --- a/server.mjs
 +++ b/server.mjs
-@@ -3,7 +3,7 @@
+@@ -1,9 +1,10 @@
+ import { createServer } from 'node:http';
+ import { createHash } from 'node:crypto';
  import { readFileSync, statSync } from 'node:fs';
++// [fork] EVE_AVATAR=1：/files/eve-… 由 portrait.mjs 提供 EVE 主角色肖像；上传头像在受管账号上被拒（err.avatarManaged）；启动后 warm() 预取
  import { t } from './public/i18n.js';
  import { canEnter } from './public/model.js';
 -import { baseDomain, body, clearTalk, data, sent, deviceOf, guildBySlug, hostGuild, digest, event, guildData, guildIdsOf, guildView, host, hubFor, isMemberOf, leaveRoom, memberIn, notice, notify, openView, origin, overlayState, overlays, ownerCode, persistUser, pickGuild, placeIn, port, presence, receptionRoom, reject, reply, requestGuild, roomBans, sessionKey, sfuBin, snapshot, store, streams, termParams, userById, voiceHooks, who } from './server/core.mjs';
@@ -1475,7 +1515,15 @@
  import { dropVoice, routeVoice, startSfu, stopSfu } from './server/sfu.mjs';
  import * as auth from './server/auth.mjs';
  import { liveTempLink } from './server/auth.mjs';
-@@ -30,6 +30,8 @@
+@@ -11,6 +12,7 @@
+ import * as chat from './server/chat.mjs';
+ import * as alerts from './server/alerts.mjs';
+ import * as integrations from './server/integrations.mjs';
++import * as portrait from './server/portrait.mjs';
+ 
+ // 挂接语音转发钩子并启动转发服务(未配置 SFU_BIN 则退回网状直连)
+ Object.assign(voiceHooks, { route: routeVoice, drop: dropVoice });
+@@ -30,6 +32,8 @@
  const tempRoutes = new Set(['/api/logout', '/api/room', '/api/talk', '/api/voice/offer', '/api/signal', '/api/message', '/api/read', '/api/typing', '/api/react', '/api/message-delete', '/api/queue']);
  const tempEarly = new Set(['GET /api/history', 'GET /api/dms', 'GET /api/setup/status', 'GET /api/auth/activate', 'POST /api/auth/activate']);
  
@@ -1484,7 +1532,7 @@
  // 网状直连约 12 人到顶;配置转发服务后默认 300,可用 MAX_ONLINE 调整
  const maxOnline = Number(process.env.MAX_ONLINE) || (process.env.SFU_BIN ? 300 : 12);
  // script-src 的哈希对应 index.html 中的首屏主题脚本。
-@@ -70,10 +72,13 @@
+@@ -70,10 +74,13 @@
    '/vendor/noise/rnnoise_simd.wasm': ['vendor/noise/rnnoise_simd.wasm', 'application/wasm'],
  };
  
@@ -1499,7 +1547,7 @@
    const hit = baseDomain() && hostGuild(req);
    if (!hit || typeof reqOrigin !== 'string' || !URL.canParse(reqOrigin)) return false;
    const from = new URL(reqOrigin);
-@@ -97,6 +102,22 @@
+@@ -97,6 +104,22 @@
    return entry;
  }
  
@@ -1522,7 +1570,7 @@
  function canSeeChatFile(user, id) {
    const room = store.imageRoom(id);
    if (!room) return store.fileOwner(id) === user.id;
-@@ -122,6 +143,7 @@
+@@ -122,6 +145,7 @@
      return res.writeHead(known ? 200 : 404).end();
    }
    const key = sessionKey(req);
@@ -1530,7 +1578,7 @@
    const member = who(key);
    // EVE 回调由 CCP 页面跨站跳回,浏览器不带 SameSite=Strict 的设备 Cookie;用发起授权时记下的设备,不重新签发
    const device = path === '/api/auth/eve/callback' ? '' : deviceOf(req, res);
-@@ -138,7 +160,7 @@
+@@ -138,7 +162,7 @@
        res.setHeader('Content-Security-Policy', htmlCsp);
        res.setHeader('X-Frame-Options', 'DENY');
      }
@@ -1539,6 +1587,233 @@
      const headers = { 'Content-Type': type, 'Cache-Control': 'no-cache', ETag: etag, 'Permissions-Policy': 'microphone=(self), camera=()' };
      if (req.headers['if-none-match'] === etag) return res.writeHead(304, headers).end();
      res.writeHead(200, headers);
+@@ -169,6 +193,8 @@
+     return early.get(`${req.method} ${path}`)({ req, res, member, self: member && memberIn(g.id, member.id), g, searchParams, device });
+   }
+   if (req.method === 'GET' && path.startsWith('/files/')) {
++    // [fork] EVE 主角色肖像：同源提供，不落库；只有开关打开且文件 id 形如 eve-<账号id>-<10 位十六进制> 才转给 portrait，其余（含开关关闭时）照旧走下面的 store.getFile，与现在逐字节一致
++    if (portrait.eveAvatarEnabled && portrait.parseAvatarId(path.slice(7))) return portrait.serve(req, res, path.slice(7), { userById, reject });
+     // 聊天图片(chat- 开头)可能来自受限频道或私聊,须登录;头像、频道图、标志保持公开
+     const chat = path.startsWith('/files/chat-');
+     if (chat && !member) reject(401, 'err.join', termParams());
+@@ -256,6 +282,8 @@
+   const user = who(key);
+   if (!user) reject(401, 'err.join', termParams());
+   if (user.temp && !tempRoutes.has(path)) reject(403, 'err.tempDenied');
++  // [fork] 头像由 EVE 主角色决定的账号不能再自己上传头像（其余用途不受影响）
++  if (path === '/api/upload' && input.purpose === 'avatar' && portrait.managed(user)) reject(403, 'err.avatarManaged');
+   const route = routes.get(path);
+   if (!route) reject(404, 'err.action');
+   // 本次请求作用于哪个社区:语音类接口跟着本人当前的语音(可能不是正在浏览的社区);其余按指定的社区,没指定则本人默认。
+@@ -304,4 +332,6 @@
+ server.listen(port, host, () => {
+   console.log(`RallyVox · ${origin || `http://${host}:${port}`}`);
+   if (!process.env.OWNER_CODE) console.log(`本地会长恢复码(用于注册频道所有者):${ownerCode}`);
++  // [fork] 后台预取所有受管账号的 EVE 主角色肖像（开关关闭时 warm 什么都不做）
++  portrait.warm(() => data.users);
+ });
+--- /dev/null
++++ b/server/portrait.mjs
+@@ -0,0 +1,199 @@
++// [fork] EVE 主角色肖像当账号头像（EVE_AVATAR=1 开启，默认关闭 = 与上游逐字节一致）：
++// 由 RallyVox 服务端替 SeAT 同步来的账号拉取其 EVE 主角色肖像（images.evetech.net），缓存后经 /files/eve-… 同源提供，
++// 浏览器不直连 CCP 的 CDN。与 Mumble 桥接进程的做法一致：桥接自己拉图缓存 1 小时当 Mumble 头像，这里由服务端拉图并缓存。
++// 图只放内存缓存，拉图的路径上不写库：关掉开关 / 回滚镜像即恢复原状。头像 URL = eve-<账号id>-<HMAC 前缀>：
++// 不含角色 id（公开的成员视图不能外泄任何角色 id），主角色换了 URL 就变、浏览器缓存自然失效，从 URL 也反推不出角色 id。
++// 本文件只依赖 node:crypto，不 import core.mjs / server.mjs / 任何会反过来引用它的模块（core.mjs 要 import 本文件，互相引用会撞暂时性死区）；
++// 需要的外部能力（userById、reject）由 server.mjs 调用时传参。
++import { createHash, createHmac, randomBytes } from 'node:crypto';
++
++export const eveAvatarEnabled = process.env.EVE_AVATAR === '1';
++// EVE_IMAGE_BASE 只给测试用（允许 http://127.0.0.1:<端口>），生产默认 CCP 的图片服务
++const IMAGE_BASE = (process.env.EVE_IMAGE_BASE || 'https://images.evetech.net').replace(/\/+$/, '');
++// 缓存新鲜期：默认 1 小时；EVE_AVATAR_TTL 仅测试用（秒）
++const TTL = (Number(process.env.EVE_AVATAR_TTL) || 3600) * 1000;
++const SIZE = 128;
++const MAX_BYTES = 256 * 1024; // 响应体上限，超过当失败
++const STALE_MAX = 7 * 86_400_000; // 重新拉失败时旧图最多再兜底 7 天
++const FAIL_COOLDOWN = 60_000; // 一次都没成功过且拉失败：60 秒内不再去拉、直接失败
++const MAX_ENTRIES = 2000; // 缓存条目数上限，超了删最旧的
++const MAX_CONCURRENT = 4; // 全局并发上限
++
++// 内存缓存：角色 id -> { at, type, bytes, etag }（at 用于新鲜期 / 7 天兜底判断）
++const cache = new Map();
++// 去重：同一角色同时多个请求只发一次拉取
++const inflight = new Map();
++// 失败冷却：角色 id -> 冷却截止时间戳
++const cooldownUntil = new Map();
++// 简单信号量：并发上限 4
++let activeFetches = 0;
++const waiters = [];
++function acquire() {
++  return new Promise(resolve => {
++    if (activeFetches < MAX_CONCURRENT) {
++      activeFetches += 1;
++      resolve();
++    } else {
++      waiters.push(() => {
++        activeFetches += 1;
++        resolve();
++      });
++    }
++  });
++}
++function release() {
++  activeFetches -= 1;
++  const next = waiters.shift();
++  if (next) next();
++}
++
++// 该账号 EVE 主角色的 id 字符串：identities 里第一个 provider==='eve' && main===true 且 id 是纯数字（1–12 位）的项；没有则 null
++export function mainCharacter(user) {
++  for (const item of user?.identities || []) {
++    if (item && item.provider === 'eve' && item.main === true && /^\d{1,12}$/.test(String(item.id))) return String(item.id);
++  }
++  return null;
++}
++
++// 「账号头像由 EVE 主角色决定」
++export const managed = user => eveAvatarEnabled && Boolean(user) && mainCharacter(user) !== null;
++
++// 密钥惰性读取 OWNER_CODE；为空时用模块首次用到时生成的随机串（本进程内稳定）。不 import core.mjs 的 ownerCode。
++let secretValue = null;
++const secret = () => (secretValue ??= process.env.OWNER_CODE || randomBytes(32).toString('hex'));
++
++// <v> 按角色 id 缓存：publicMember 每次推送都对每个成员调用，别每次都算 HMAC
++const vCache = new Map();
++function vFor(characterId) {
++  let v = vCache.get(characterId);
++  if (!v) {
++    v = createHmac('sha256', secret()).update(`eve-avatar:${characterId}`).digest('hex').slice(0, 10);
++    vCache.set(characterId, v);
++  }
++  return v;
++}
++
++// 头像文件 id：eve-<账号id>-<v>；不受管则 null
++export function avatarId(user) {
++  if (!eveAvatarEnabled || !user) return null; // 开关关闭时一行返回：publicMember 每次推送对每个成员都会调，别去遍历 identities
++  const characterId = mainCharacter(user);
++  if (characterId === null) return null;
++  return `eve-${user.id}-${vFor(characterId)}`;
++}
++
++// 解析 eve-… 文件 id：^eve-(.+)-([0-9a-f]{10})$。账号 id 可能含「-」，用贪婪匹配最后一段当 <v>
++export function parseAvatarId(fileId) {
++  const match = /^eve-(.+)-([0-9a-f]{10})$/.exec(String(fileId));
++  return match ? { userId: match[1], v: match[2] } : null;
++}
++
++// 按魔数判定类型（Content-Type 以魔数为准，不信上游响应头）
++function magicType(bytes) {
++  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
++  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
++  return null;
++}
++
++async function fetchPortrait(characterId) {
++  await acquire();
++  try {
++    // redirect:'manual'：出现 3xx 当失败（不跟着跳）
++    const response = await fetch(`${IMAGE_BASE}/characters/${characterId}/portrait?size=${SIZE}`, {
++      redirect: 'manual',
++      signal: AbortSignal.timeout(8000),
++    });
++    if (response.status !== 200) throw new Error('portrait status');
++    if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('portrait too large'); // 声明过大就不读体了
++    const bytes = Buffer.from(await response.arrayBuffer());
++    if (bytes.length > MAX_BYTES) throw new Error('portrait too large');
++    const type = magicType(bytes);
++    if (!type) throw new Error('portrait bad magic');
++    const etag = `"${createHash('sha1').update(bytes).digest('hex').slice(0, 16)}"`;
++    return { at: Date.now(), type, bytes, etag };
++  } finally {
++    release();
++  }
++}
++
++function setCache(characterId, entry) {
++  cache.delete(characterId); // 刷新插入顺序（Map 的迭代顺序 = 插入顺序），把最旧的留在头部
++  cache.set(characterId, entry);
++  while (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value);
++}
++
++// 取某角色的肖像：新鲜期内直接返回；过期则重新拉；拉失败继续返回旧图（最多 7 天）；一次都没成功过且拉失败抛错并记 60 秒失败冷却。
++// 同一角色并发请求去重；并发受全局上限约束
++async function getPortrait(characterId) {
++  const now = Date.now();
++  const hit = cache.get(characterId);
++  if (hit && now - hit.at < TTL) return hit;
++  // 旧图（已过期但仍在 7 天兜底期内）才可在重新拉失败时继续用
++  const stale = hit && now - hit.at <= STALE_MAX ? hit : null;
++  if (inflight.has(characterId)) return inflight.get(characterId);
++  // 失败冷却期内：有旧图就返回旧图（不再去拉），没有就直接失败
++  if (now < (cooldownUntil.get(characterId) || 0)) {
++    if (stale) return stale;
++    throw new Error('portrait cooldown');
++  }
++  const task = (async () => {
++    try {
++      const fresh = await fetchPortrait(characterId);
++      cooldownUntil.delete(characterId);
++      setCache(characterId, fresh);
++      return fresh;
++    } catch (error) {
++      cooldownUntil.set(characterId, now + FAIL_COOLDOWN);
++      if (stale) return stale;
++      throw error;
++    } finally {
++      inflight.delete(characterId);
++    }
++  })();
++  inflight.set(characterId, task);
++  return task;
++}
++
++// GET /files/eve-…：userById / reject 由 server.mjs 传入（reject(status, code) 抛错即由现有流程回错误 JSON）
++export async function serve(req, res, fileId, { userById, reject }) {
++  const parsed = eveAvatarEnabled ? parseAvatarId(fileId) : null;
++  if (!parsed) reject(404, 'err.fileMissing');
++  const user = userById(parsed.userId);
++  const characterId = user && mainCharacter(user);
++  if (!characterId) reject(404, 'err.fileMissing');
++  let entry;
++  try {
++    entry = await getPortrait(characterId);
++  } catch {
++    reject(502, 'err.avatarFetch');
++  }
++  // <v> 与当前主角色一致 → 可长缓存；不一致（主角色已换、这是旧 URL）→ 仍返回当前主角色的图，但短缓存
++  const fresh = parsed.v === vFor(characterId);
++  const headers = {
++    'Content-Type': entry.type,
++    'ETag': entry.etag,
++    'Cache-Control': `public, max-age=${fresh ? 86400 : 60}`,
++    'Content-Security-Policy': "default-src 'none'; sandbox",
++    'X-Content-Type-Options': 'nosniff',
++  };
++  if (req.headers['if-none-match'] === entry.etag) {
++    res.writeHead(304, headers);
++    res.end();
++    return;
++  }
++  res.writeHead(200, headers);
++  res.end(entry.bytes);
++}
++
++// 服务启动后（延迟 2 秒、unref 的定时器）后台预取所有受管账号的肖像：让头一批玩家打开页面时不用现拉；失败静默、不阻塞启动
++export function warm(listUsers) {
++  if (!eveAvatarEnabled) return;
++  const started = setTimeout(() => {
++    const users = typeof listUsers === 'function' ? listUsers() : [];
++    for (const user of users) {
++      const characterId = mainCharacter(user);
++      if (characterId === null) continue;
++      getPortrait(characterId).catch(() => {});
++    }
++  }, 2000);
++  started.unref();
++}
 --- a/server/rooms.mjs
 +++ b/server/rooms.mjs
 @@ -4,12 +4,13 @@

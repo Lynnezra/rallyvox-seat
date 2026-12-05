@@ -2,6 +2,13 @@
 
 本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
 
+## 2026-12-05 — `0.6.1-seat21`（EVE 主角色肖像当头像，新开关 `EVE_AVATAR=1`，默认关）
+
+- 新：SeAT 同步来的账号（`identities` 里有 `main:true` 的纯数字 `eve` 角色），头像 = 该账号 EVE 主角色的肖像，和 Mumble 一致。由 RallyVox 服务端向 EVE 图片服务拉取并缓存（新鲜 1 小时、拉失败用旧图最多 7 天、失败 60 秒冷却、并发 4、只拉成员自己的主角色），经同源 `/files/eve-<账号id>-<10 位 HMAC>` 提供——浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id，主角色一换 URL 就变。新文件 `overlay/server/portrait.mjs`。
+- 有 EVE 主角色的账号不能再自传头像（`POST /api/upload` 的 `avatar` 用途 → 403 `err.avatarManaged`），编辑资料弹窗隐藏「更换头像」并提示由 SeAT 同步；手工账号 / 没有 EVE 身份的账号不受影响。成员列表仍对所有观看者一致（头像值只取决于成员自己）。
+- 关开关即恢复：图只放内存、拉图路径上不写库、不改数据库结构；`/files/eve-…` 在开关关闭时仍是「找不到文件 → 404」。
+- 测试：`tests/eve-avatar.sh`（44）、`tests/eve-avatar-off.sh`（9）、`tests/fake-eve-images.mjs`（假图片服务）、`tests/e2e/eve-avatar.sh`（真浏览器）；`tests/e2e/dev-instance.sh` 起宿主实例供真浏览器测试用；补丁重新生成（15 个文件）。
+
 ## 2026-12-05 — `0.6.1-seat20`（修 seat16–19 的位置隐私实现；显示效果不变）
 
 - 修：服务端不再给「别人」的成员条目打 `roomHidden`。同一分桶的连接共用同一份成员列表的指纹与增量，按观看者打标会让桶里第一个连上的人的视图被发给全桶——他的真实位置会显示给所有人、别人自己的条目被标成隐藏；增量重建出的成员列表也与整份快照对不上。现在成员列表对所有人一致，「别人在哪个频道不显示」由前端按「是不是本人」判断（`hidesRoom`），显示效果与 seat19 设计一致（成员面板 / 资料卡只写在线，频道树按看人数权限）。

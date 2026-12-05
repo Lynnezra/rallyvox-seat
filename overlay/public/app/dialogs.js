@@ -1,4 +1,5 @@
 // [fork] 本文件在上游 v0.6.1 基础上只改了一处：成员资料卡里给 MA 及以上多一栏「连接」（IP 与客户端，按需拉取 /api/member-connection；服务端 CONNECTION_LOG=1 才有数据；AGPL-3.0 §5 修改声明）
+// [fork] EVE_AVATAR=1：编辑资料弹窗里，头像由 SeAT 同步的 EVE 主角色决定的账号隐藏「更换头像」按钮、把提示换成 app.profile.avatarManaged；关闭再打开恢复（其它账号 / 开关关时不受影响）
 // 独立弹窗:资料卡与编辑资料、社区设置中心(资料与主色、准入与邀请、黑名单与管理日志)、频道新建 / 设置 / 分享、身份更换、重置密码、个人设置中心(语音与按键绑定、外观)、站长管理
 import { assignable, canAssignGroup, canEnter, canManageGroups, canSetListenFrom,canShout, isGlobal, manages, modes, rank, roles, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
 import { t, termFor } from '../i18n.js';
@@ -742,6 +743,11 @@ export function initDialogs(ctx) {
     const form = $('#profile-form');
     avatarData = null;
     $('#avatar-preview').outerHTML = avatar({ ...self, talking: null }, 'big').replace('class="avatar', 'id="avatar-preview" class="avatar');
+    // [fork] 头像由 EVE 主角色决定时：隐藏「更换头像」按钮、提示改为 SeAT 同步说明；关闭再打开按当前账号恢复
+    const managed = Boolean(ctx.state.account?.avatarManaged);
+    const edit = form.querySelector('.avatar-edit');
+    edit.querySelector('label.button').hidden = managed;
+    edit.querySelector('small').textContent = tr(managed ? 'app.profile.avatarManaged' : 'ui.imageHint');
     form.elements.name.value = self.name;
     form.elements.bio.value = self.bio || '';
     form.elements.tags.value = (self.tags || []).join(',');

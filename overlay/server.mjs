@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
+// [fork] EVE_AVATAR=1：/files/eve-… 由 portrait.mjs 提供 EVE 主角色肖像；上传头像在受管账号上被拒（err.avatarManaged）；启动后 warm() 预取
 import { t } from './public/i18n.js';
 import { canEnter } from './public/model.js';
 import { baseDomain, body, clearTalk, data, defaultGuildId, sent, deviceOf, guildBySlug, hostGuild, digest, event, guildData, guildIdsOf, guildView, host, hubFor, isMemberOf, leaveRoom, memberIn, notice, notify, openView, origin, overlayState, overlays, ownerCode, persistUser, pickGuild, placeIn, port, presence, receptionRoom, reject, reply, requestGuild, roomBans, sessionKey, sfuBin, snapshot, store, streams, termParams, userById, voiceHooks, who } from './server/core.mjs';
@@ -11,6 +12,7 @@ import * as rooms from './server/rooms.mjs';
 import * as chat from './server/chat.mjs';
 import * as alerts from './server/alerts.mjs';
 import * as integrations from './server/integrations.mjs';
+import * as portrait from './server/portrait.mjs';
 
 // 挂接语音转发钩子并启动转发服务(未配置 SFU_BIN 则退回网状直连)
 Object.assign(voiceHooks, { route: routeVoice, drop: dropVoice });
@@ -191,6 +193,8 @@ async function handle(req, res) {
     return early.get(`${req.method} ${path}`)({ req, res, member, self: member && memberIn(g.id, member.id), g, searchParams, device });
   }
   if (req.method === 'GET' && path.startsWith('/files/')) {
+    // [fork] EVE 主角色肖像：同源提供，不落库；只有开关打开且文件 id 形如 eve-<账号id>-<10 位十六进制> 才转给 portrait，其余（含开关关闭时）照旧走下面的 store.getFile，与现在逐字节一致
+    if (portrait.eveAvatarEnabled && portrait.parseAvatarId(path.slice(7))) return portrait.serve(req, res, path.slice(7), { userById, reject });
     // 聊天图片(chat- 开头)可能来自受限频道或私聊,须登录;头像、频道图、标志保持公开
     const chat = path.startsWith('/files/chat-');
     if (chat && !member) reject(401, 'err.join', termParams());
@@ -278,6 +282,8 @@ async function handle(req, res) {
   const user = who(key);
   if (!user) reject(401, 'err.join', termParams());
   if (user.temp && !tempRoutes.has(path)) reject(403, 'err.tempDenied');
+  // [fork] 头像由 EVE 主角色决定的账号不能再自己上传头像（其余用途不受影响）
+  if (path === '/api/upload' && input.purpose === 'avatar' && portrait.managed(user)) reject(403, 'err.avatarManaged');
   const route = routes.get(path);
   if (!route) reject(404, 'err.action');
   // 本次请求作用于哪个社区:语音类接口跟着本人当前的语音(可能不是正在浏览的社区);其余按指定的社区,没指定则本人默认。
@@ -326,4 +332,6 @@ process.on('SIGINT', shutdown);
 server.listen(port, host, () => {
   console.log(`RallyVox · ${origin || `http://${host}:${port}`}`);
   if (!process.env.OWNER_CODE) console.log(`本地会长恢复码(用于注册频道所有者):${ownerCode}`);
+  // [fork] 后台预取所有受管账号的 EVE 主角色肖像（开关关闭时 warm 什么都不做）
+  portrait.warm(() => data.users);
 });

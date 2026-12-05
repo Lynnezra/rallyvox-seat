@@ -1,7 +1,7 @@
 # rallyvox-seat
 
 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
-RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改 / 新增的 14 个覆盖源文件、构建/部署套件和测试脚本。
+RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改 / 新增的 15 个覆盖源文件、构建/部署套件和测试脚本。
 *English: RallyVox v0.6.1 plus a small overlay patch set that makes an external system (SeAT) the single authority for membership, display names, permission groups, roles and channel visibility — with group shout, password setting from the external system, a voice-connection log (IP and client), multi-entry deployment and overlay fixes on top. Every switch defaults to off (= upstream behavior). AGPL-3.0-only.*
 
 ## 与上游 RallyVox 的不同
@@ -23,6 +23,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 - **成员频道位置隐私**：成员列表 / 资料卡只显示「在线」，不显示别人在哪个频道（同频道、MA+、站长也一样）。左侧频道树按频道自己的「看人数 / 有谁」权限显示成员：有权限的看得到谁在频道里，没权限的看不到；本人始终保留自己的当前频道。
 - **密码由外部系统代设**：成员在外部系统（SeAT）的页面里就能设置 / 修改自己的登录用户名和密码，不用先登进语音、也不用旧密码和邮箱；设好后其他设备的登录会话作废。默认只开放普通成员；开启 `BOT_MANAGE_PROTECTED=1` 且令牌带 `members:admin` 后，OW / VP / MA 也可由外部系统代设（令牌泄露最坏是被删人，授予管理层身份仍受保护）。
 - **连接记录（IP 与客户端）**：成员进入语音时记下 IP 与客户端（浏览器 / 桌面客户端、系统）。外部系统（审计权限）可增量拉取，MA 及以上在成员资料卡里能看到；默认关闭，开启后只留在服务端的内存与一个可轮转的文件里，不进数据库、不进下发给成员的状态快照。
+- **EVE 主角色肖像当头像（`EVE_AVATAR=1`）**：SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由 RallyVox 服务端拉取并缓存、同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id；手工账号 / 没有 EVE 身份的账号不受影响。
 - **多入口、源站不暴露**：语音源站只绑隧道地址，玩家经多个入口节点进来；服务端按玩家访问的入口主机名改写语音候选地址。Bot API 只收内网直连（带公网反代头一律拒绝，连令牌有没有效都探测不出）。配套的部署套件见 `deploy/`。
 - **AGPL §13 源码入口**：`/source` 跳到修改版源码。
 - 顺手修了上游的一个小 bug：只设了权限组、没设最低身份的频道，无权者尝试进入时会 500。
@@ -63,6 +64,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `BOT_ADOPT_ORPHAN=1` | 成员被踢出社区（站长在界面里踢出 / 自己退出）后，账号和绑定的 EVE 身份还留在库里成了「孤儿」（不属于任何社区）。外部系统再同步这些角色时，上游回 **409 `err.eveBoundOther`，那个人再也进不来**（Bot 的 DELETE 只认本社区成员，清不掉孤儿）。开启后把该账号**接回本社区**（保留用户名、密码、语音统计）。只接「恰好一个」孤儿：站长账号不接；命中多个不同账号、或已有成员占着其中的角色仍 409；被拉黑的仍 403 |
 | `BOT_API_LOCAL_ONLY=1` | Bot API（`/api/v1/*`）只收内网直连：请求带 `X-Real-IP` / `X-Forwarded-For`（= 经公网反代进来）一律 **403 `err.botLocalOnly`**，且在校验令牌之前就拒绝，外面连令牌有没有效都探测不出。上游的入口反代会把 `/api/v1/` 一并转给源站，令牌一旦泄露公网上就能直接用；外部系统走内网 / VPN 直连源站（不带这两个头）不受影响。沿用上游 `/internal/tls-ask` 的「带转发头即公网」约定 |
 | `MEMBER_MAX=<n>` | 每个社区的成员数上限（不含临时访客）。上游把 500 写死在注册、邀请加入、EVE 登录、Bot 同步 6 处判断里；不设 = 500（与上游一致），正整数 = 该上限，`0`（或 `unlimited`）= 不设上限。上限也是一道保险：令牌泄露 / 同步出 bug 时账号不会无限增长。到顶后新增被拒（409 `err.memberLimit`），已有成员的更新不受影响。容量参考见下文「容量」 |
+| `EVE_AVATAR=1` | SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由服务端拉取并缓存、经 `/files/eve-…` 同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id，主角色换了 URL 就变、浏览器缓存自然失效。默认关闭 = 与上游一致（头像仍是自己上传的普通文件）；手工账号 / 无 EVE 身份的账号不受影响。详情见下文「EVE 主角色肖像当头像」 |
 | `POST /api/v1/role-names` | 身份显示名（`members:write`）：`{"names":{"owner":"CEO","vp":"总监","ma":"指挥","ca":"FC","ca2":"管理"}}` 把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成自己的叫法；只改给出的身份，空字符串 / `null` = 恢复默认名（或回落到 SeAT 小队名，由外部系统决定）。名字最长 20 字，不能含尖括号、引号、`&`、反引号和控制字符（防止注入前端字典），生效后不能重名（含另一身份正在用的默认名）。只改显示，不改权限。`GET /api/v1/meta` 多出 `roleNames`。实现：服务端在 `/i18n.js` 末尾追加一句 `Object.assign(zh / en, …)`，不改客户端代码；没设置时与上游逐字节一致；浏览器刷新后可见。名字会出现在**公开**的 `/i18n.js` 里；按请求域名对应的社区（没有则默认社区）取名字，多社区实例不适用 |
 | 悬浮窗 / OBS 叠加页的名字 | 同步来的显示名已含角色名（如「军团-昵称丨角色名」）时，叠加页只显示这一个名字，不再接「/ [缩写] 角色名」——那一段是重复内容，会把一行撑得很长（`.ov-row` 是 `max-content`），浮窗里冒出横向滚动条。昵称不含角色名时仍是上游的「[缩写] 角色名 / 昵称」。另给浮窗加一小段布局补丁（单列 `minmax(0,1fr)` + 行 `border-box`）：名字再长也只会显示省略号，不会撑出横向滚动条（真浏览器对比过：上游窗口一窄就会出，补丁后不会；内容不变的行与上游外观一致）。无开关，纯前端（`overlay-view.js`），主界面不变 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
@@ -145,6 +147,17 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 - **谁看得到谁在喊**：说话态（谁在对哪个组喊话）只下发给「持有该组的成员、MA 及以上、说话者本人」；其他人——包括 OBS 叠加页——看到的是没在说话，既看不到谁在喊，也看不到喊给哪个组。声音本来就只发给组内成员。
 - 组内喊话不改变频道、不落文本消息；被移出组或被降到 CA 以下时，服务端立即清掉正在进行的组喊话。
 
+## EVE 主角色肖像当头像（`EVE_AVATAR=1`）
+
+SeAT 同步来的账号，头像 = 该账号 **EVE 主角色**的肖像，和 Mumble 保持一致。Mumble 那边是桥接进程自己去 `https://images.evetech.net/characters/{角色id}/portrait` 拉图并缓存 1 小时当 Mumble 头像；RallyVox 这边照同样思路，但**由 RallyVox 服务端拉取并缓存、同源提供**，浏览器不直连 EVE 图片服务（玩家多在国内直连不稳，也不想让每个玩家的 IP 都去连 CCP 的 CDN）。**SeAT 插件不用改**——同步时已经把全部 EVE 角色放进 `identities`（`{provider:'eve', id:'<角色id>', name, corpTicker, …, main:true|false}`），`main:true` 的就是主角色。
+
+- **行为**：开关打开后，`publicMember` / 本人账号视图里的 `avatar` 变为 `eve-<账号id>-<10 位十六进制>`（HMAC-SHA256 前缀），前端照常渲染成 `/files/<avatar>`，由服务端返回当前主角色的肖像。**URL 里不含角色 id**（公开的成员视图不含任何角色 id），主角色换了 URL 就变、浏览器缓存自然失效，从 URL 也反推不出角色 id。
+- **手工账号 / 无 EVE 身份的账号不受影响**：`identities` 里没有 `main:true` 的纯数字 `eve` 角色时，`avatar` 仍是自己上传的普通文件 id，编辑资料弹窗照常能换头像。
+- **受管账号不能自己上传头像**：`POST /api/upload` 且 `purpose:'avatar'` 返回 403 `err.avatarManaged`；`purpose:'chat'` 等其它用途不受影响。前端编辑资料弹窗里「更换头像」按钮隐藏、提示改为「头像由 SeAT 同步，使用你 EVE 主角色的肖像。」。
+- **关开关即恢复**：图只放内存缓存、拉图路径上不写库、不改数据库结构；关掉 `EVE_AVATAR` / 回滚镜像即恢复原状（`/files/eve-…` 回到「找不到文件 → 404」）。
+- **环境变量**：`EVE_AVATAR=1` 打开；`EVE_IMAGE_BASE`（默认 `https://images.evetech.net`）与 `EVE_AVATAR_TTL`（秒，默认 3600）仅测试用（可指向 `http://127.0.0.1:<端口>` 的假图片服务）。
+- **拉取与缓存**：只拉成员**自己**的主角色；`GET {EVE_IMAGE_BASE}/characters/<角色id>/portrait?size=128`，`redirect:'manual'`（3xx 当失败）、8 秒超时、响应体上限 256 KB、只收 HTTP 200 且魔数是 JPEG / PNG（Content-Type 以魔数为准）。内存缓存新鲜期 1 小时；过期重新拉，拉失败继续用旧图（最多 7 天）；一次都没成功过且拉失败 → 502 `err.avatarFetch` 并记 60 秒失败冷却（冷却期内不再去拉）；同一角色并发请求去重；全局并发上限 4；缓存条目上限 2000（超了删最旧的）；ETag = 字节 sha1 前 16 位十六进制。服务启动后延迟 2 秒后台预取所有受管账号的肖像（失败静默、不阻塞启动）。
+
 ## 部署（源站 + 入口节点）
 
 `deploy/` 里有生产落地套件：源站 compose / `.env.example`（只绑隧道地址）、节点的 UDP 转发脚本（带 SNAT）与开机 unit、1Panel / OpenResty 与 nginx 的入口反代配置，以及按顺序执行并可回滚的运行手册 `deploy/README.md`。
@@ -152,9 +165,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat20 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat21 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat20`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat21`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
@@ -186,6 +199,8 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./protected.sh                                           # 全开（BOT_MANAGE_PROTECTED=1 EXTERNAL_PASSWORD_ONLY=1）：令牌权限、给 VP·MA·非站长 OW 设密码、sync 任命/撤换 VP·MA（manageProtected + vp 上限 + 批量）、POST /api/v1/guild/owner（幂等/并发/限流/日志）、外部账号锁定与手工账号不受影响
 ./external-managed.sh                                    # EXTERNAL_PASSWORD_ONLY 的判定（纯函数 externalManagedBy）：开关 × 外部身份 × 站长账号的真值表（需 RV_APP_DIR，dev-run.sh 会设）
 ./shared-members.sh                                      # 成员列表对所有人一致、增量重建 == 整份快照（三个人依次连上事件流再进出频道；seat16–19 的按观看者打标会让它失败）
+./eve-avatar-off.sh                                      # EVE_AVATAR 关闭（默认）：带 EVE 主角色的成员头像仍为 null、/files/eve-… → 404、account.avatarManaged=false、上传头像照常
+./eve-avatar.sh                                          # EVE_AVATAR=1：avatar = eve-<账号id>-<10hex> 且不含角色 id、两个观看者成员列表一致、/files/eve-… 拉图与缓存（新鲜期/304/失败冷却/旧图兜底）、换主角色、上传头像被拒、非纯数字角色 id 不受管、手工账号不受影响、错误 <v> 与不存在账号（需 node 起假图片服务）
 ./connections.sh                                         # 连接记录：进入语音时记下 IP 与客户端、去重、增量读取、资料卡权限、状态快照里没有 IP（实例需 CONNECTION_LOG=1、TRUST_PROXY=1，SFU 开着）
 ./group-shout.sh                                         # 组内喊话：只有 CA 及以上能喊（CA 只能喊自己所在的组）；说话态只给组内成员 / MA 及以上 / 说话者本人看（含 OBS 叠加页）；停止与降级后收回
 ./overlay-view.sh                                        # 悬浮窗 / 叠加页的名字渲染（纯函数，在一次性容器里跑镜像里的文件，不需要实例）：显示名已含角色名时不再重复接一段
@@ -196,6 +211,7 @@ e2e/profile-conn.sh                                      # 真浏览器：普通
 e2e/groupshout.sh                                       # 真浏览器三人：同组跨频道收得到音频、同频道不在组的人收不到且界面上看不到谁在喊（见 tests/e2e/README.md）
 e2e/account-form.sh                                     # 真浏览器：「账号与安全」表单各输入项的显隐（全关 = 与上游一致；EXTERNAL_PASSWORD_ONLY 只锁带外部身份的账号；见脚本头的三种实例配置）
 e2e/same-room.sh                                        # 真浏览器两人：同频道才有的功能（进出提示音、触屏资料卡音量条）照常，别人的频道不显示、不因谁先连上而泄露（RV_FIRST=A|B、RV_TOUCH=1 各跑一遍）
+e2e/eve-avatar.sh                                       # 真浏览器：EVE 主角色肖像当头像（成员面板 A/B 头像 <img> 以 /files/eve- 开头且真的加载、C 是首字母占位；B 的编辑资料隐藏更换头像按钮并显示 SeAT 同步提示、C 的按钮可见；全程无页面错误）
 ```
 
 ## 跟进上游
