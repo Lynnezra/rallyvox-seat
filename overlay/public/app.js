@@ -1,7 +1,7 @@
 import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeRoom, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hiddenIn, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, rank, readHubGuilds, roles, roomPath } from './model.js';
 import { activeSeconds, canUseNameColor, hoursToNext, levelIcons, nameColors } from './model.js';
 // [fork] 频道移动：界面只在候选落点上调用纯函数 moveError 判断能否放下，服务端仍会完整校验
-import { moveError, movePlan, subtreeIds } from './room-move.js';
+import { moveError, movePlan, sortRooms, subtreeIds } from './room-move.js';
 import { currentLanguage, t, termFor, translatePage } from './i18n.js';
 import { setupTerms, termPresets } from './i18n/html.js';
 import { Voice, probeVoice, voiceDebug } from './voice.js';
@@ -151,7 +151,17 @@ document.addEventListener('close', event => {
 }, true);
 
 // 零社区账号的快照里 rooms 是空数组:与未登录一样拿示例频道垫底(被零社区引导页盖住),免得界面没有可选中的频道
-function rooms() { return state.rooms?.length ? state.rooms : localizedInitialRooms(lang); }
+// [fork] 同级排序(seat28):树 / 各种下拉都从这里拿频道,所以统一按 roomOrderKey 排好再返回。
+// 按「入参数组的身份」缓存:applyPatch 每次产生新数组,缓存自然失效;同一个数组只排一次,不必每处调用都重排。
+let roomsSource;
+let roomsCache;
+function rooms() {
+  const source = state.rooms?.length ? state.rooms : localizedInitialRooms(lang);
+  if (source === roomsSource) return roomsCache;
+  roomsSource = source;
+  roomsCache = sortRooms(source);
+  return roomsCache;
+}
 function members() { return state.members || demoMembers(); }
 // [fork] 别人在哪个频道不显示（成员面板 / 资料卡只写在线或离线；频道树按「看人数」权限）。只在前端按「是不是本人」判断：
 //   服务端下发的成员列表所有人共用同一份、不分观看者（增量按分桶共用，不能因人而异）。只用于「显示位置」；
@@ -176,8 +186,8 @@ const canMoveRoom = room => {
   return self.role === 'ca' && Boolean(self.scope) && roomPath(room).includes(self.scope);
 };
 // [fork] 浏览器端传 members: []（不做管辖冲突检查，服务端用真实成员表兜底）；levels 缺省按默认两级
-const roomMoveError = (room, parentId) => moveError({
-  actor: state.member, room, parentId, rooms: rooms(), members: [], guild: state.guild,
+const roomMoveError = (room, parentId, before) => moveError({
+  actor: state.member, room, parentId, before, rooms: rooms(), members: [], guild: state.guild,
   levels: state.roomLevels ?? 2, receptionId: state.guild?.reception,
 });
 // [fork] 移动会不会改变隐藏状态：把 movePlan 的结果拼成「移动后的频道表」，再逐个子树频道比较 hiddenIn。
@@ -197,7 +207,8 @@ function roomMoveHides(room, parentId) {
   const beforeById = new Map(list.map(item => [item.id, item]));
   return [...subtreeIds(list, room.id)].some(id => hiddenIn(beforeById.get(id), list) !== hiddenIn(afterById.get(id), after));
 }
-const moveRoom = (room, parentId) => api('/api/room-move', { room: room.id, parent: parentId }).catch(error => notify(error.message));
+// [fork] 同级排序:before 只在「插到某个兄弟之前 / 排到最后(null)」时带上;中间区变成子频道不指定位置(排最后)
+const moveRoom = (room, parentId, before) => api('/api/room-move', { room: room.id, parent: parentId, ...(before !== undefined && { before }) }).catch(error => notify(error.message));
 const hasRoomNotice = room => room.notice && Number(localStorage.getItem(`echo-notice-${room.id}`)) < room.noticeAt;
 // CA/CA2 在悬停提示里带上管辖频道
 const roleTitle = member => `${roleLabel(member.role)}${member.scope ? ` · ${roomName(member.scope)}` : ''}`;
@@ -667,6 +678,8 @@ function render() {
   renderMessages();
   syncReads();
   renderTree();
+  // [fork] 同级排序：频道设置对话框开着时，服务端快照到达后重算 ▲▼ 的可点状态（不改下拉里正在选的目标）
+  refreshRoomMove();
   renderRoster();
   renderVoice();
   renderPip();
@@ -2198,55 +2211,104 @@ roomTopDrop.id = 'room-drop-top';
 roomTopDrop.className = 'room-link room-drop-top';
 roomTopDrop.hidden = true;
 $('#channels').insertAdjacentElement('afterend', roomTopDrop);
-// 只补一点点样式，复用 .room-link / .drop-target 的现有观感，不去覆盖大 CSS 文件
+// 只补一点点样式，复用 .room-link / .drop-target 的现有观感，不去覆盖大 CSS 文件。
+// [fork] 同级排序：上 / 下 25% 区用细线表示「插到这一行之前 / 之后」，中间仍是第一步的 drop-target。
 const roomDropStyle = document.createElement('style');
-roomDropStyle.textContent = '#room-drop-top{margin-top:6px;border:1px dashed var(--line)}#room-drop-top.drop-target{border-color:var(--green)}';
+roomDropStyle.textContent = '#room-drop-top{margin-top:6px;border:1px dashed var(--line)}#room-drop-top.drop-target{border-color:var(--green)}#channels .room-link.drop-before{box-shadow:inset 0 3px 0 var(--green)}#channels .room-link.drop-after{box-shadow:inset 0 -3px 0 var(--green)}';
 document.head.append(roomDropStyle);
 const isRoomDrag = event => Boolean(draggedRoom) && Boolean(event.dataTransfer?.types?.includes('application/x-echo-room'));
-const clearRoomDrop = () => document.querySelectorAll('.room-link.drop-target').forEach(node => node.classList.remove('drop-target'));
+const clearRoomDrop = () => document.querySelectorAll('.room-link.drop-target, .room-link.drop-before, .room-link.drop-after')
+  .forEach(node => node.classList.remove('drop-target', 'drop-before', 'drop-after'));
 function setRoomDragUI(active) {
   roomTopDrop.hidden = !active || !canShout(state.member?.role) || isMobile();
   roomTopDrop.innerHTML = active && !roomTopDrop.hidden ? `${icon('speaker')}<span class="name">${esc(tr('app.room.moveDropTop'))}</span>` : '';
   if (!active) clearRoomDrop();
 }
-// 候选落点：频道行（含它下面的成员行）＝变成它的子频道；树的空白处 / 顶层落点＝移到顶层。
-// 不合法（自己、自己的下级、深度、重名、接待限制、无权移到顶层等）一律不接受放下，也就不高亮。
+// [fork] 同级排序：当前上级下按显示顺序排好的兄弟。rooms() 已经按 order 排过，过滤父级即可保持顺序。
+const roomSiblings = parentId => rooms().filter(item => (item.parent ?? null) === (parentId ?? null));
+// [fork] 拖到自己上沿 / 下沿、或本来就在那个位置时，不写库也不高亮（服务端也会返回 unchanged，这里提前省掉一次请求）。
+function roomOrderUnchanged(room, parentId, before) {
+  if ((room.parent ?? null) !== (parentId ?? null)) return false;
+  const siblings = roomSiblings(parentId);
+  const index = siblings.findIndex(item => item.id === room.id);
+  if (index < 0) return false;
+  if (before === room.id) return true;
+  if (before == null) return index === siblings.length - 1;
+  return siblings.findIndex(item => item.id === before) === index + 1;
+}
+// 候选落点：频道行的上 25% = 排到它前面，下 25% = 排到它后面，中间 = 变成它的子频道（第一步的行为，排到最后）。
+// 下区在「R 当前展开且有可见子频道」时不提供，免得和「变成它的第一个子频道」混淆；顶层落点 / 树的空白处 = 移到顶层最后。
 function roomDropTarget(event) {
   if (!isRoomDrag(event)) return null;
   const room = rooms().find(item => item.id === draggedRoom);
   if (!room) return null;
   const link = linkAt(event.target);
-  if (link?.dataset.room) return roomMoveError(room, link.dataset.room) ? null : link;
+  if (link?.dataset.room) {
+    const targetRoom = rooms().find(item => item.id === link.dataset.room);
+    if (!targetRoom) return null;
+    const rect = link.getBoundingClientRect();
+    const y = Number.isFinite(event.clientY) ? event.clientY : rect.top + rect.height / 2;
+    const hasVisibleKids = !collapsed.has(targetRoom.id) && rooms().some(item => item.parent === targetRoom.id);
+    let parentId;
+    let before;
+    let zone;
+    // 落在频道下面的成员行上沿用第一步的语义：整个频道行（含成员行）都算「变成子频道」，不按纵向位置分区
+    if (!event.target.closest?.('.room-link')) {
+      parentId = targetRoom.id;
+      before = undefined;
+      zone = 'drop-target';
+    } else if (y < rect.top + rect.height * 0.25) {
+      parentId = targetRoom.parent ?? null;
+      before = targetRoom.id;
+      zone = 'drop-before';
+    } else if (y > rect.bottom - rect.height * 0.25 && !hasVisibleKids) {
+      const siblings = roomSiblings(targetRoom.parent ?? null);
+      const at = siblings.findIndex(item => item.id === targetRoom.id);
+      parentId = targetRoom.parent ?? null;
+      before = at >= 0 ? (siblings[at + 1]?.id ?? null) : null;
+      zone = 'drop-after';
+    } else {
+      parentId = targetRoom.id;
+      before = undefined;
+      zone = 'drop-target';
+    }
+    if (roomOrderUnchanged(room, parentId, before)) return null;
+    if (roomMoveError(room, parentId, before)) return null;
+    return { link, parentId, before, zone };
+  }
   // 只有专用落点和树底部的空白处（事件目标就是 #channels 本身）算「移到顶层」；行与行之间的缝隙、缩进区不接受放下，免得误操作
   if (!event.target.closest?.('#room-drop-top') && event.target !== $('#channels')) return null;
-  return roomMoveError(room, null) ? null : roomTopDrop;
+  if (roomOrderUnchanged(room, null, null)) return null;
+  if (roomMoveError(room, null, null)) return null;
+  return { link: roomTopDrop, parentId: null, before: null, zone: 'drop-target' };
 }
 function highlightRoomDrop(event) {
-  const link = roomDropTarget(event);
-  if (!link) {
+  const targetInfo = roomDropTarget(event);
+  if (!targetInfo) {
     // 从合法行移到不合法行时把旧高亮清掉；成员拖拽不归这里管，别误清它的 drop-target
     if (isRoomDrag(event)) clearRoomDrop();
     return false;
   }
   event.preventDefault();
   event.dataTransfer.dropEffect = 'move';
-  const shown = $('.room-link.drop-target');
-  if (shown !== link) shown?.classList.remove('drop-target');
-  link.classList.add('drop-target');
+  const shown = document.querySelector('.room-link.drop-target, .room-link.drop-before, .room-link.drop-after');
+  if (shown && shown !== targetInfo.link) clearRoomDrop();
+  else if (shown === targetInfo.link) for (const cls of ['drop-target', 'drop-before', 'drop-after']) if (cls !== targetInfo.zone) shown.classList.remove(cls);
+  targetInfo.link.classList.add(targetInfo.zone);
   return true;
 }
 function dropRoom(event) {
-  const link = roomDropTarget(event);
-  if (!link) return;
+  const targetInfo = roomDropTarget(event);
+  if (!targetInfo) return;
   event.preventDefault();
   const room = rooms().find(item => item.id === draggedRoom);
-  const parentId = link === roomTopDrop ? null : link.dataset.room;
+  const { parentId, before } = targetInfo;
   draggedRoom = undefined;
   setRoomDragUI(false);
   if (!room) return;
   // 隐藏状态会变时先确认（隐藏是沿祖先继承的，见 roomMoveHides）；取消就不发请求
   if (roomMoveHides(room, parentId) && !window.confirm(tr('app.room.moveConfirmHidden', { room: room.name }))) return;
-  moveRoom(room, parentId);
+  moveRoom(room, parentId, before);
 }
 document.addEventListener('dragstart', event => {
   const id = event.target.closest?.('[draggable="true"][data-room]')?.dataset.room;
@@ -3167,7 +3229,7 @@ const ctx = {
 const {
   renderBans, renderLogs, renderGuild, openShare, applyAccent, defaultInvite, createAndCopyInvite, renderInvites, openChannelDialog, openRoomSettings,
     positionProfile, renderProfileVoice, eveRow, showResetPassword, openRoleDialog, renderSettings, renderAccents, renderGuildHub, openUserSettings, openAdmin, renderAdminDialog, openMemberGroups,
-    micError,
+    micError, refreshRoomMove,
 } = Object.assign(ctx, initDialogs(ctx));
 const {
   composers, clearDraft, updateMessage, removeMessage,

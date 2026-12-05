@@ -171,7 +171,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 - **浏览器兼容**：拖拽在 Chromium 内核浏览器（含桌面客户端）上做过真浏览器验证；若别的浏览器拖不动频道行（频道行是 `<button>`，个别浏览器不让拖按钮），请用频道设置里的「移动到…」，效果相同。手机上没有拖拽，只能用「移动到…」。
 - **谁能移**：OW / VP / MA 可以移动任何自己看得见的频道（目标上级也要看得见；移到顶层同样要求 shout 权限）；CA 只能移动自己 scope 之内、且不是 scope 本身的频道，目标必须在 scope 之内，不能移到顶层；CA2、会员、嘉宾、游客都不能移动。看不见的隐藏频道按不存在处理（404）。
 - **规则**：目标上级必须还能再挂子频道；不能移到自己或自己的下级（环）；整棵子树一起算层级，移动后不能超过 `ROOM_LEVELS`；目标上级下不能有另一个同名频道；接待频道所在的子树只能移到没有隐藏 / 进入 / 可见 / 看人数限制的上级链下；移动后若某个 CA 的 scope 不能再挂子频道、或某个 CA2 的 scope 失去上级，会被拒绝。移动整棵子树后，服务端会把已经无权留在原频道的人移回接待频道。
-- **数据**：只改被移频道及其全部下级的 `parent` / `path`，频道 id、数组位置和其它字段都不变；`path` 仍只写第 3 级，默认两级时移动不会产生任何 `path` 字段，存储与上游一致。
+- **调整顺序**：把频道拖到兄弟行的**上沿 / 下沿** = 排到它前面 / 后面（拖到行中间仍是变成它的子频道）；频道设置里的「移动到…」旁边有 **▲ / ▼**，在同级可见兄弟里上移 / 下移，可连点。顺序保存在频道可选字段 `order`（数字）里，同级排序键是 `order ?? num ?? 0`：从没排过序的频道**没有 `order` 字段**，默认仍按创建时递增的 `num` 排序；调序只写 `order`，不改频道在数组里的位置。新频道创建时 `num` 取「已有 `num` / `order` 的最大值 + 1」，所以总排在同级最后；`GET /api/v1/meta` 的 `rooms` 也按同一顺序返回，SeAT 插件看到的顺序与界面一致。只调顺序不改权限，不会把人移出频道；目标就是当前位置时返回 `unchanged:true`，不写库也不写日志。（顺序存在频道的可选字段 `order` 里：排序键 = `order`，没排过序的用创建时递增的 `num`；调序只改被移频道自己的键、取新邻居键的中点，不动别的兄弟〔含你看不见的隐藏频道〕，所以不会暴露隐藏频道的存在；新建频道的 `num` 取现有 `num` / `order` 最大值 + 1，始终排在同级最后。）
+- **数据**：改上级时只改被移频道及其全部下级的 `parent` / `path`，频道 id、数组位置和其它字段都不变；调顺序时只改 `order`。`path` 仍只写第 3 级，默认两级时移动不会产生任何 `path` 字段，存储与上游一致。
+- **接口**：`POST /api/room-move`，body `{room, parent, before?}`。`parent` 为 `null` / 缺省 = 顶层；`before` 为兄弟频道 id = 插到它之前，`null` / 缺省 = 排到最后。`before` 必须是目标上级下另一个看得见的频道，否则 400 `err.moveBefore`；只调顺序时用新的 `log.reorderRoom` 日志（`before` 那个频道也在日志 meta 里）。
 - **对 SeAT 插件无影响**：移动只改上级关系，**频道 id 不变**；插件按 id 引用频道（成员 scope、访问规则、接待 / 挂机频道等）都不需要跟着改。管理日志里会记 `log.moveRoom`（从哪个上级到哪个上级，顶层也照记）。
 - **没有变化时**：目标就是当前上级，接口返回 `unchanged:true`，不写库也不写日志。
 
@@ -237,11 +239,11 @@ SeAT 插件 `seat-rallyvox-system` 每约 30 秒用上面的接口取一次新�
 
 ```sh
 scripts/fetch-upstream.sh                              # 拉取并校验上游源码到 upstream/（防 tag 被移动）
-docker build -t rallyvox-seat:0.7.0-seat27 .           # 从 upstream/ 源码自编 SFU、再叠 overlay/ 装配 /app
+docker build -t rallyvox-seat:0.7.0-seat28 .           # 从 upstream/ 源码自编 SFU、再叠 overlay/ 装配 /app
 ```
 
 SFU 由 `Cargo.lock --locked` 编译，基础镜像按摘要钉死；实测编出的 `rallyvox-sfu` 与官方镜像里的逐字节相同（v0.7.0 的 sha256 为 `2954225981fda1c8f2aee68bee177c5e28bbd31222abbe31e7086dd9b24ea1ca`，换版本后要重新核对）。
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.7.0-seat27`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.7.0-seat28`，并在 `.env` 里加：
 ```ini
 # BOT_REMOVE_PROTECTED / EVE_BIND_LOCKED / NAME_LOCKED 是社区设置没设过时的默认值
 BOT_REMOVE_PROTECTED=1
@@ -287,6 +289,8 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./alert-forward.sh                                       # ALERT_FORWARD=1：meta/state 的 alertForward=true（全局字段）、只拉 external 的通知（按 at 从旧到新、字段齐全）、since/limit 过滤与校验（limit=0/since=abc → 400 err.params）、无 ops:read → 403 err.botScope、网页端视图无 external、站长网页发布也记、无 MA 权限发 external 仍 403 err.alertExternal
 ./room-levels-off.sh                                      # ROOM_LEVELS/ROOM_MAX 关闭（默认）：meta/state roomLevels=2、二级下再建 → 400 err.parentRoom、CA scope=二级 → 400 err.caScope、CA2 scope=顶级 → 400 err.ca2Scope、名称唯一性放宽（不同上级同名成功 / 同上级重名 409 / 顶级重名 409）、ROOM_MAX=40 到顶
 ./room-levels.sh                                          # ROOM_LEVELS=3 ROOM_MAX=60：三级链（path 只在第三级、三级之下不能再建）、CA 管 scope 及全部下级 / CA2 三级 scope / Bot 同步校验、连带删除（移人 + scoped 角色降级）、隐藏连带、接待频道在三级时的限制、按频道发通知连带三级、名称唯一性、ROOM_MAX=60
+./room-order.sh                                           # 移动频道第二步（ROOM_LEVELS=3 ROOM_MAX=60）：同级插到兄弟前 / 最后、跨上级带 before、不带 before 排最后、已在位置 unchanged 且不写日志、before 非兄弟 / 自己 / 不可见 → 400 err.moveBefore、CA 在 scope 内调序而到顶层 / scope 外 403、只调序不驱逐在线的人、调序后新建排同级最后、Bot meta 顺序与排序一致、没排过序的频道没有 order、两个不同观看者的频道列表（含 order）一致
+./room-order-2.sh                                         # 移动频道第二步（默认两级）：同级 / 跨上级调序、before 校验、unchanged 不写日志、调序后新建排同级最后，全程不产生 path
 ./room-levels-model.sh                                    # 频道层级纯函数单测（roomPath / roomDepth / canHaveChildren / inBranch / hiddenIn / manages / canDeleteRoom / isMutedIn / canShoutTo / canHear；沙箱无 SFU，语音纯函数用它覆盖）
 ./room-levels-max0.sh                                     # ROOM_MAX=0（不限）：超过默认 40 上限后仍能建频道（建到 45 个都成功）
 ./listen-max-off.sh                                        # LISTEN_MAX 不设（默认 3）：设 4 个来源 → 400 err.listenLimit、设 3 个 → 409 err.listenNeedSfu；/i18n.js 不追加覆盖、基础文案仍是「最多 3 个 / up to 3」

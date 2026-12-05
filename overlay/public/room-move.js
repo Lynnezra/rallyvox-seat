@@ -2,6 +2,73 @@
 // 免得前后端各写一遍判断而出现「界面允许、服务端拒绝」。本文件不做 I/O、不碰 DOM,只依赖 model.js 的纯函数。
 import { canHaveChildren, canSeeRoom, canShout, hasPeekRule, hasSeeRule, isGlobal, roomDepth, roomPath } from './model.js';
 
+// [fork seat28] 同级排序键:排过序的频道用 order,从没排过序的用创建时递增的 num;两者都没有(演示数据等)按 0。
+// 为什么不能直接改数组位置:服务端推送是按 id 的增删改差异,不带顺序,顺序必须落在频道自己的字段上。
+export const roomOrderKey = room => room?.order ?? room?.num ?? 0;
+
+// 返回按排序键排好的新数组,不改入参。JS 的 sort 自 ES2019 起是稳定排序,键相同按原数组下标,
+// 所以同组兄弟的顺序符合「键相同按数组下标」,不需要额外带下标。
+export function sortRooms(rooms) {
+  return [...(rooms || [])].sort((left, right) => roomOrderKey(left) - roomOrderKey(right));
+}
+
+// 同一上级下的兄弟(顶层 parentId 传 null),按键排序。orderPlan 与界面都用它;含看不见的频道,调用方自己按需过滤。
+export function siblingsOf(rooms, parentId) {
+  return sortRooms((rooms || []).filter(room => (room.parent ?? null) === (parentId ?? null)));
+}
+
+// 把频道放进目标上级的兄弟序列,返回需要改 order 的频道 → 新值。
+// [fork BACK3] 隐私:旧实现整组重编号,普通成员看到两个兄弟键只差 1 就能推断中间夹着隐藏频道。
+// 现在只改被移频道自己的键,取新邻居键的中点,其他兄弟(含隐藏的)一律不动;只有相邻键之间已经没有
+// 空隙(浮点精度耗尽 / 键相同)时才退回旧算法「整组重编号」,这是罕见兜底。
+// before 为字符串 = 插到该兄弟之前;null / 缺省 = 排到最后。
+export function orderPlan(rooms, id, parentId, before) {
+  const list = rooms || [];
+  const room = list.find(item => item.id === id);
+  const plan = new Map();
+  if (!room) return plan;
+  const siblings = siblingsOf(list, parentId).filter(item => item.id !== id);
+  const index = typeof before === 'string' ? siblings.findIndex(item => item.id === before) : -1;
+  const at = index === -1 ? siblings.length : index;
+  const sequence = [...siblings];
+  sequence.splice(at, 0, room);
+  // 同组内调序且相对顺序没变(例如拖到自己上 / 下沿、给的就是当前位置):直接返回空,
+  // 调用方据此回 unchanged;否则下面的新算法会写一个其实没必要的 order。
+  const current = siblingsOf(list, parentId);
+  if (current.length === sequence.length && current.every((item, i) => item.id === sequence[i].id)) return plan;
+
+  const key = roomOrderKey(room);
+  // 目标组只有自己:保持原键(新键与当前键相同,所以没有要写的项)。
+  if (!siblings.length) return plan;
+  // 插到最前:只有后邻,取「后邻键 - 1」。只写被移频道,别的兄弟键保持原样。
+  if (at === 0) {
+    const next = roomOrderKey(siblings[0]) - 1;
+    if (Number.isFinite(next) && next !== key) plan.set(room.id, next);
+    return plan;
+  }
+  // 排到最后:只有前邻,取整 + 1,保证 num / order 一直是整数(与新建频道的 num 规则一致)。
+  if (at === siblings.length) {
+    const prev = Math.floor(roomOrderKey(siblings[at - 1])) + 1;
+    if (Number.isFinite(prev) && prev !== key) plan.set(room.id, prev);
+    return plan;
+  }
+  // 前后邻都有:取中点。中点必须严格落在两个键之间,否则说明这个空隙已经用尽
+  // (相邻键相同,或浮点精度再也挤不进一个数),只能退回整组重编号保证顺序正确。
+  const prevKey = roomOrderKey(siblings[at - 1]);
+  const nextKey = roomOrderKey(siblings[at]);
+  const middle = (prevKey + nextKey) / 2;
+  if (middle <= prevKey || middle >= nextKey) {
+    const base = Math.min(...siblings.map(roomOrderKey));
+    sequence.forEach((item, i) => {
+      const value = base + i;
+      if (value !== roomOrderKey(item)) plan.set(item.id, value);
+    });
+    return plan;
+  }
+  if (Number.isFinite(middle) && middle !== key) plan.set(room.id, middle);
+  return plan;
+}
+
 // 该频道及其全部下级(任意深度)。为什么用 roomPath:第 1、2 级没有 path 字段,roomPath 会按 parent 推导;
 // 第 3 级存了完整路径,所以一个 includes 就能判断任意深度的祖先关系。
 export function subtreeIds(rooms, id) {
@@ -65,7 +132,7 @@ export function movePlan(rooms, id, parentId) {
 
 // 能否移动。返回 null 表示规则上可以(「目标就是当前上级」也返回 null,由调用方先判 unchanged 并不写库);
 // 否则返回 { status, code },服务端直接 reject。检查顺序按设计:权限 → 存在/上级 → 环 → 深度 → 重名 → 接待 → 管辖。
-export function moveError({ actor, room, parentId, rooms, members, guild, levels, receptionId }) {
+export function moveError({ actor, room, parentId, before, rooms, members, guild, levels, receptionId }) {
   const list = rooms || [];
   const depthLimit = levels ?? 2;
   const missing = { status: 404, code: 'err.roomMissing' };
@@ -85,6 +152,15 @@ export function moveError({ actor, room, parentId, rooms, members, guild, levels
     if (parent.id !== scope && !roomPath(parent).includes(scope)) return forbidden;
     if (!canSeeRoom(actor, parent, guild, list)) return missing;
   } else return forbidden;
+
+  // [fork seat28] 排序位置:before 只能是目标上级下的另一个、且操作者看得见的频道。
+  // 放在权限之后、unchanged 之前:同上级内调顺序也要校验 before,而且无权者不能借「调顺序」绕过 403。
+  if (before !== undefined && before !== null) {
+    const target = list.find(item => item.id === before);
+    if (typeof before !== 'string' || !target || target.id === room.id || (target.parent ?? null) !== (parentId ?? null) || !canSeeRoom(actor, target, guild, list)) {
+      return { status: 400, code: 'err.moveBefore' };
+    }
+  }
 
   // 8.(提前)目标就是当前上级:规则上不是错误,调用方据此返回 unchanged 且不写库 / 不写日志。
   // 为什么放在权限之后:否则无权者可以用「移到当前上级」绕过 403;放在深度 / 重名等之前:没变化就不该因现状再报错。

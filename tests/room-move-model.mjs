@@ -9,7 +9,7 @@ if (!dir) {
   process.exit(2);
 }
 const move = await import(pathToFileURL(join(dir, 'room-move.js')).href);
-const { subtreeIds, subtreeHeight, movePlan, moveError } = move;
+const { subtreeIds, subtreeHeight, movePlan, moveError, roomOrderKey, sortRooms, siblingsOf, orderPlan } = move;
 
 let failed = false;
 const check = (ok, message) => { console.log(ok ? '  ✔' : '  ✘', message); if (!ok) failed = true; };
@@ -40,7 +40,7 @@ const caA = { id: 'u-ca', role: 'ca', scope: 'topA' };
 const ca2 = { id: 'u-ca2', role: 'ca2', scope: 'l2leaf' };
 const member = { id: 'u-member', role: 'member' };
 const guest = { id: 'u-guest', role: 'guest' };
-const call = (actor, room, parentId, rest = {}) => moveError({ actor, room, parentId, rooms, members: rest.members || [], guild, levels: rest.levels ?? 3, receptionId: rest.receptionId });
+const call = (actor, room, parentId, rest = {}) => moveError({ actor, room, parentId, before: rest.before, rooms, members: rest.members || [], guild, levels: rest.levels ?? 3, receptionId: rest.receptionId });
 
 console.log('== subtreeIds / subtreeHeight ==');
 eq(ids(subtreeIds(rooms, 'topA')), ['l2A', 'l3A', 'topA'], '顶级包含自己与全部后代');
@@ -101,6 +101,105 @@ check(codeOf(call(owner, l2leaf, 'l2A', { members: [{ role: 'ca', scope: 'l2leaf
 check(codeOf(call(owner, l2leaf, null, { members: [{ role: 'ca2', scope: 'l2leaf' }] })) === 'err.moveScope', 'CA2 的 scope 被移到顶层 → 409 err.moveScope');
 check(call(owner, l2leaf, 'l2A', { members: [{ role: 'ca2', scope: 'l2leaf' }] }) === null, 'CA2 的 scope 有上级时仍可移动');
 check(call(owner, l2A, 'topA') === null, '目标就是当前上级:moveError 返回 null（由调用方判 unchanged）');
+
+console.log('== roomOrderKey / sortRooms / siblingsOf ==');
+eq(roomOrderKey({ order: 7, num: 3 }), 7, '有 order 时用 order');
+eq(roomOrderKey({ num: 3 }), 3, '没 order 时用 num');
+eq(roomOrderKey({}), 0, '都没有时用 0');
+const ordered = [
+  { id: 'oa', num: 2 }, { id: 'ob', num: 1 }, { id: 'oc', num: 1 },
+  { id: 'ox', parent: 'oa', num: 5 }, { id: 'oy', parent: 'oa', num: 4 },
+];
+const sorted = sortRooms(ordered);
+eq(sorted.map(item => item.id), ['ob', 'oc', 'oa', 'oy', 'ox'], 'sortRooms 按键排序、键相同保持原数组顺序');
+eq(ordered.map(item => item.id), ['oa', 'ob', 'oc', 'ox', 'oy'], 'sortRooms 不改入参');
+eq(siblingsOf(ordered, 'oa').map(item => item.id), ['oy', 'ox'], 'siblingsOf 只取同一上级并按 key 排序');
+eq(siblingsOf(ordered, null).map(item => item.id), ['ob', 'oc', 'oa'], 'siblingsOf(null) 取顶层');
+eq(siblingsOf(ordered, 'missing').map(item => item.id), [], 'siblingsOf 没有兄弟时为空');
+
+console.log('== orderPlan ==');
+const orderRooms = [
+  { id: 'top1', num: 1 }, { id: 'top2', num: 2 },
+  { id: 'a', parent: 'top1', num: 11 }, { id: 'b', parent: 'top1', num: 13 }, { id: 'c', parent: 'top1', num: 14 },
+  { id: 'x', parent: 'top2', order: 5, num: 50 }, { id: 'y', parent: 'top2', order: 9, num: 51 },
+];
+const mapObj = plan => Object.fromEntries([...plan].sort());
+eq(mapObj(orderPlan(orderRooms, 'c', 'top1', 'a')), { c: 10 }, '同组插到最前:只改被移频道,新键 = 后邻键 - 1');
+eq(mapObj(orderPlan(orderRooms, 'a', 'top1', null)), { a: 15 }, '同组排到最后:只改被移频道,新键 = 前邻键取整 + 1');
+eq(mapObj(orderPlan(orderRooms, 'a', 'top1', 'b')), {}, '已经在 b 之前:没有任何变化');
+eq(mapObj(orderPlan(orderRooms, 'x', 'top1', 'b')), { x: 12 }, '跨上级插到 b 之前:取前后邻中点,目标组其他兄弟不动');
+eq(mapObj(orderPlan(orderRooms, 'a', 'top2', undefined)), { a: 10 }, '缺省 before = 目标组最后:只改被移频道');
+eq(mapObj(orderPlan(orderRooms, 'a', 'empty', null)), {}, '目标组只有自己时用自己当前的键(没有变化)');
+eq([...orderPlan(orderRooms, 'missing', 'top1', null).keys()], [], '不存在的频道没有排序计划');
+
+// ① 调序后其它兄弟(尤其隐藏兄弟)的键完全不变,普通成员看到的相邻键不会因这次调序被改写。
+const hiddenPeerRooms = [
+  { id: 'hp', name: '隐藏测试上级' },
+  { id: 'hv1', parent: 'hp', num: 10 },
+  { id: 'hh', parent: 'hp', num: 11, hidden: true, minRole: 'owner' },
+  { id: 'hv2', parent: 'hp', num: 12 },
+  { id: 'hv3', parent: 'hp', num: 13 },
+];
+const hiddenPeerKeys = new Map(hiddenPeerRooms.map(item => [item.id, roomOrderKey(item)]));
+const hiddenPeerPlan = orderPlan(hiddenPeerRooms, 'hv3', 'hp', 'hv1');
+eq(mapObj(hiddenPeerPlan), { hv3: 9 }, '①隐藏兄弟夹在中间时只改被移频道');
+check(hiddenPeerRooms.filter(item => item.id !== 'hv3').every(item => roomOrderKey(item) === hiddenPeerKeys.get(item.id)), '①其它兄弟(含隐藏兄弟)的键完全不变');
+check(!hiddenPeerPlan.has('hh') && !hiddenPeerPlan.has('hv1') && !hiddenPeerPlan.has('hv2'), '①看不见的兄弟没有被重新编号,调序不暴露它');
+
+// ② 连续在同一空隙里插多次:每次只改新插入的那个,键保持严格递增且排序正确。
+const gapRooms = [
+  { id: 'g1', parent: 'gp', num: 10 },
+  { id: 'g9', parent: 'gp', num: 20 },
+];
+const gapInserted = [];
+for (let i = 0; i < 4; i += 1) {
+  const inserted = { id: `gn${i}`, parent: 'gp' };
+  gapRooms.push(inserted);
+  const plan = orderPlan(gapRooms, inserted.id, 'gp', 'g9');
+  eq([...plan.keys()], [inserted.id], `②第 ${i + 1} 次插入同一空隙只改新频道`);
+  for (const [roomId, value] of plan) gapRooms.find(item => item.id === roomId).order = value;
+  gapInserted.push(inserted);
+}
+eq(sortRooms(siblingsOf(gapRooms, 'gp')).map(item => item.id), ['g1', 'gn0', 'gn1', 'gn2', 'gn3', 'g9'], '②多次插入后顺序正确');
+check(gapInserted.every((item, i) => i === 0 || roomOrderKey(gapInserted[i - 1]) < roomOrderKey(item)), '②多次插入的键严格递增');
+check(gapInserted.every(item => roomOrderKey(item) < roomOrderKey(gapRooms.find(room => room.id === 'g9'))), '②插入的键都小于后邻');
+
+// ③ 空隙耗尽(相邻键相同 / 精度耗尽)时退回整组重编号,顺序仍正确。
+const tightRooms = [
+  { id: 't1', parent: 'tp', order: 5 },
+  { id: 't2', parent: 'tp', order: 5 },
+  { id: 't3', parent: 'tp', order: 5 },
+];
+const fallbackPlan = orderPlan(tightRooms, 't3', 'tp', 't2');
+eq(mapObj(fallbackPlan), { t2: 7, t3: 6 }, '③相邻键没有空隙时退回整组重编号(只返回键变了的项)');
+for (const [roomId, value] of fallbackPlan) tightRooms.find(item => item.id === roomId).order = value;
+eq(sortRooms(siblingsOf(tightRooms, 'tp')).map(item => item.id), ['t1', 't3', 't2'], '③兜底后顺序仍正确');
+
+// ④ 排到最后得到整数键。
+const endKey = orderPlan(orderRooms, 'a', 'top1', null).get('a');
+check(Number.isInteger(endKey), `④排到最后得到整数键（${endKey}）`);
+
+// ⑥ 隐藏兄弟夹在两个可见兄弟之间,调序一个可见频道后其它可见兄弟的键不变(普通会员看不出夹层)。
+const hiddenBetweenRooms = [
+  { id: 'vp1', parent: 'vp', num: 10 },
+  { id: 'vph', parent: 'vp', num: 11, hidden: true, minRole: 'owner' },
+  { id: 'vp2', parent: 'vp', num: 12 },
+];
+const visibleKeysBefore = new Map([['vp1', roomOrderKey(hiddenBetweenRooms[0])], ['vp2', roomOrderKey(hiddenBetweenRooms[2])]]);
+const hiddenBetweenPlan = orderPlan(hiddenBetweenRooms, 'vp2', 'vp', 'vp1');
+eq(mapObj(hiddenBetweenPlan), { vp2: 9 }, '⑥可见频道调序只改它自己');
+check(roomOrderKey(hiddenBetweenRooms[0]) === visibleKeysBefore.get('vp1'), '⑥另一个可见兄弟的键不变,不会暴露中间的隐藏频道');
+check(roomOrderKey(hiddenBetweenRooms[1]) === 11, '⑥隐藏兄弟的键也不变');
+
+console.log('== moveError:before ==');
+check(call(owner, topC, null, { before: 'topB' }) === null, 'OW 顶层调到另一个顶级之前');
+check(call(owner, topC, null, { before: 'topB' }) === null, '同上级内调顺序:before 合法时返回 null');
+check(codeOf(call(owner, l2A, 'topA', { before: 'l2A' })) === 'err.moveBefore', 'before 是自己 → err.moveBefore');
+check(codeOf(call(owner, l2A, 'topB', { before: 'l2A' })) === 'err.moveBefore', 'before 不是目标上级下的频道 → err.moveBefore');
+check(codeOf(call(owner, l2A, 'topA', { before: 'missing' })) === 'err.moveBefore', 'before 不存在 → err.moveBefore');
+check(codeOf(call(ma, topA, null, { before: 'restTop' })) === 'err.moveBefore', 'before 看不见 → err.moveBefore');
+check(codeOf(call(caA, l3A, 'topA', { before: 'topB' })) === 'err.moveBefore', 'CA 调序时 before 不在目标上级下 → err.moveBefore');
+check(codeOf(call(caA, l3A, 'topA', { before: 'topA' })) === 'err.moveBefore', 'CA 的 before 至少要在同一上级下');
 
 console.log(failed ? '结果：有失败项' : '结果：全部通过');
 process.exit(failed ? 1 : 0);

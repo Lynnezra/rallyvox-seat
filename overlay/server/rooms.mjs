@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { t, termFor } from '../public/i18n.js';
 import { canAssignGroup, canManageGroups, canSeeRoom, canUseNameColor, hasSeeRule, maxGroups, dmPolicies, localizedInitialRooms, nameColors, ruleGroups, visibilityRoles } from '../public/model.js';
-import { moveError, movePlan } from '../public/room-move.js';
+import { moveError, movePlan, orderPlan } from '../public/room-move.js';
 import { assignable, canChangeRole, canDeleteRoom, canEnter, canHaveChildren, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canSetListenFrom, canShout, canShoutTo, canSpeakIn, defaultMicTime, guestCanTalk, hiddenIn, isGlobal, isMutedIn, manages, modes, rank, roles, roomPath } from '../public/model.js';
 import { findInvite, newMembership, smtpConfig, useInvite, validEmail } from './auth.mjs';
 import { afkConfig, backupStatus, listenMax, memberMax, roomLevels, roomMax, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, externalPolicyOf, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
@@ -312,7 +312,8 @@ export const routes = {
     if (input.hidden && allowedGroups.length && !canManageGroups(actor) && !user.superAdmin) reject(403, 'err.groupPermission');
     // path 只在第 3 级写入(第 2 级不存,保证 ROOM_LEVELS=2 时与上游逐字节一致)
     const path = parent ? [...roomPath(parent), parent.id] : undefined;
-    const room = { id: randomUUID(), num: Math.max(1000, ...g.rooms.map(item => item.num || 0)) + 1, name, description, parent: parent?.id, mode: 'free', minRole, ...(path && path.length > 1 && { path }), ...(allowedGroups.length && { allowedGroups }), ...(input.hidden && { hidden: true }) };
+    // [fork BACK3] num 取整:同级排序可能写入小数 order,不 floor 的话「最大值 + 1」会带小数;取整后仍保证大于所有键。
+    const room = { id: randomUUID(), num: Math.floor(Math.max(1000, ...g.rooms.map(item => Math.max(item.num || 0, item.order || 0)))) + 1, name, description, parent: parent?.id, mode: 'free', minRole, ...(path && path.length > 1 && { path }), ...(allowedGroups.length && { allowedGroups }), ...(input.hidden && { hidden: true }) };
     if (room.hidden && !canSeeRoom(actor, room, guildView(g), g.rooms)) reject(403, 'err.manageRoom');
     const details = [...(allowedGroups.length ? [{ code: 'log.roomGroups', params: { value: groupNames(g, allowedGroups) } }] : []), ...(room.hidden ? [{ code: 'log.roomHiddenOn' }] : [])];
     persistGuild(g, withLog({ ...g, rooms: [...g.rooms, room] }, actor, 'log.createRoom', { name }, details.length ? details : '', {}, logMeta({ ...g, rooms: [...g.rooms, room] }, [room.id], allowedGroups)));
@@ -512,25 +513,46 @@ export const routes = {
   },
   // [fork] 移动频道(改上级):只改 parent / path,频道在数组里的位置不动;规则与浏览器端共用 public/room-move.js。
   // path 只保留在第三级,undefined 时删键,保证默认两级的数据与改前逐字节一致。
+  // [fork seat28] 同级排序:body 多一个可选 before(插到该兄弟之前;null / 缺省 = 最后),只改 order;parent 没变时就是调顺序。
   '/api/room-move': ({ res, input, actor, g }) => {
     if (input.parent !== undefined && input.parent !== null && typeof input.parent !== 'string') reject(400, 'err.params');
+    if (input.before !== undefined && input.before !== null && typeof input.before !== 'string') reject(400, 'err.params');
     const parentId = input.parent ?? null;
+    const before = input.before;
     const room = g.rooms.find(item => item.id === input.room);
     const parent = parentId == null ? null : g.rooms.find(item => item.id === parentId);
     // 先过规则(含权限,免得无权者借「没变化」绕过 403);moveError 对「目标就是当前上级」返回 null 且不检查现状。
-    const error = moveError({ actor, room, parentId, rooms: g.rooms, members: g.members, guild: guildView(g), levels: roomLevels, receptionId: receptionRoom(g)?.id });
+    const error = moveError({ actor, room, parentId, before, rooms: g.rooms, members: g.members, guild: guildView(g), levels: roomLevels, receptionId: receptionRoom(g)?.id });
     if (error) reject(error.status, error.code);
-    // 目标就是当前上级:不是错误,也不写库 / 写日志;明确回 unchanged 供界面判断。
-    if (room && (room.parent ?? null) === parentId) return reply(res, 200, { ok: true, unchanged: true });
+    const parentChanged = (room.parent ?? null) !== parentId;
+    // parent 没变:只有给了 before 才是调顺序;没给 before 与第一步一致,直接 unchanged。
+    if (!parentChanged) {
+      if (before === undefined) return reply(res, 200, { ok: true, unchanged: true });
+      const order = orderPlan(g.rooms, room.id, parentId, before);
+      // 算出来没有变化 = 已经在那个位置:不写库 / 不写日志。
+      if (!order.size) return reply(res, 200, { ok: true, unchanged: true });
+      const rooms = g.rooms.map(item => (order.has(item.id) ? { ...item, order: order.get(item.id) } : item));
+      // 只调顺序不改权限,所以不驱逐任何人;日志只记「移到谁之前 / 最后」。
+      const beforeRoom = typeof before === 'string' ? g.rooms.find(item => item.id === before) : null;
+      const detail = [beforeRoom ? { code: 'log.reorderRoomBefore', params: { before: beforeRoom.name } } : { code: 'log.reorderRoomEnd' }];
+      persistGuild(g, withLog({ ...g, rooms }, actor, 'log.reorderRoom', { name: room.name }, detail, {}, logMeta({ ...g, rooms }, [room.id, before])));
+      return;
+    }
     const plan = movePlan(g.rooms, room.id, parentId);
+    // orderPlan 用原表算目标组(被移频道原本不在目标组里);before 缺省排到新上级最后。
+    const order = orderPlan(g.rooms, room.id, parentId, before);
     const rooms = g.rooms.map(item => {
       const change = plan.get(item.id);
-      if (!change) return item;
+      const nextOrder = order.get(item.id);
+      if (!change && nextOrder === undefined) return item;
       const next = { ...item };
-      if (change.parent === undefined) delete next.parent;
-      else next.parent = change.parent;
-      if (change.path === undefined) delete next.path;
-      else next.path = [...change.path];
+      if (change) {
+        if (change.parent === undefined) delete next.parent;
+        else next.parent = change.parent;
+        if (change.path === undefined) delete next.path;
+        else next.path = [...change.path];
+      }
+      if (nextOrder !== undefined) next.order = nextOrder;
       return next;
     });
     // 细节用 i18n code(顶层也走 code),日志 meta 覆盖被移频道与旧 / 新上级;其中有隐藏频道时 logMeta 会带 secret。

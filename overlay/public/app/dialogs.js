@@ -20,7 +20,7 @@ export function initDialogs(ctx) {
   // [fork] 频道移动：设置里的「移动到…」行 —— 资格与拖拽同一套角色 / 可见范围判断；手机没有拖拽也能用这里。
   // 只注入这一行的少量布局样式，不覆盖上游的大 CSS 文件。
   const roomMoveStyle = document.createElement('style');
-  roomMoveStyle.textContent = '#room-move-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}#room-move-row[hidden]{display:none}';
+  roomMoveStyle.textContent = '#room-move-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end}#room-move-buttons{display:flex;gap:6px;align-items:center}#room-move-row[hidden]{display:none}';
   document.head.append(roomMoveStyle);
   const canMoveRoom = room => {
     const self = ctx.state.member;
@@ -29,21 +29,52 @@ export function initDialogs(ctx) {
     // CA 只能移动其管辖范围里面的频道（不含 scope 频道本身；roomPath 不含自己）
     return self.role === 'ca' && Boolean(self.scope) && roomPath(room).includes(self.scope);
   };
-  const roomMoveError = (room, parentId) => moveError({
-    actor: ctx.state.member, room, parentId, rooms: rooms(), members: [], guild: ctx.state.guild,
+  const roomMoveError = (room, parentId, before) => moveError({
+    actor: ctx.state.member, room, parentId, before, rooms: rooms(), members: [], guild: ctx.state.guild,
     levels: ctx.state.roomLevels ?? 2, receptionId: ctx.state.guild?.reception,
   });
+  // [fork] 同级排序(seat28)：记录对话框当前频道；服务端推来新快照后 render() 会调 refreshRoomMove 重算 ▲▼ 可点状态。
+  let moveRoomView;
+  function moveRoomTo(form, room, before) {
+    const parentId = room.parent ?? null;
+    api('/api/room-move', { room: room.id, parent: parentId, ...(before !== undefined && { before }) })
+      .then(() => refreshRoomMove())
+      .catch(error => notify(error.message));
+  }
+  function updateRoomMoveButtons(form, room) {
+    const current = room.parent ?? null;
+    const siblings = rooms().filter(item => (item.parent ?? null) === current);
+    const at = siblings.findIndex(item => item.id === room.id);
+    const up = $('#room-move-up');
+    const down = $('#room-move-down');
+    if (!up || !down) return;
+    // 只在同级可见兄弟里还有上一个 / 下一个时可点；▼ 的 before 是下下个兄弟，没有则 null（排到最后）
+    up.disabled = at <= 0;
+    down.disabled = at < 0 || at >= siblings.length - 1;
+    up.title = tr('app.room.moveUp');
+    up.setAttribute('aria-label', tr('app.room.moveUp'));
+    down.title = tr('app.room.moveDown');
+    down.setAttribute('aria-label', tr('app.room.moveDown'));
+    up.onclick = () => { if (at > 0) moveRoomTo(form, room, siblings[at - 1].id); };
+    down.onclick = () => { if (at >= 0 && at < siblings.length - 1) moveRoomTo(form, room, siblings[at + 2]?.id ?? null); };
+  }
+  // [fork] render() 每次（含服务端快照推送）都会调这里，让连点 ▲▼ 后按钮状态跟上新顺序；对话框没开时什么都不做。
+  function refreshRoomMove() {
+    if (!moveRoomView || !$('#room-dialog').open) return;
+    const room = rooms().find(item => item.id === moveRoomView.roomId);
+    if (room) updateRoomMoveButtons(moveRoomView.form, room);
+  }
   function renderRoomMove(form, room) {
     let row = $('#room-move-row');
     if (!row) {
       row = document.createElement('div');
       row.id = 'room-move-row';
-      row.innerHTML = `<label><span id="room-move-label"></span><select id="room-move-target"></select></label><button id="room-move-go" class="button" type="button"></button>`;
+      row.innerHTML = `<label><span id="room-move-label"></span><select id="room-move-target"></select></label><span id="room-move-buttons"><button id="room-move-up" class="button" type="button">▲</button><button id="room-move-down" class="button" type="button">▼</button><button id="room-move-go" class="button" type="button"></button></span>`;
       form.querySelector('.dialog-columns').after(row);
     }
     const allowed = canMoveRoom(room);
     row.hidden = !allowed;
-    if (!allowed) return;
+    if (!allowed) { moveRoomView = undefined; return; }
     const current = room.parent ?? null;
     $('#room-move-label').textContent = tr('app.room.moveTo');
     $('#room-move-go').textContent = tr('app.room.moveHere');
@@ -58,6 +89,8 @@ export function initDialogs(ctx) {
     select.innerHTML = options.map(option => `<option value="${esc(option.id)}">${esc(option.label)}</option>`).join('');
     // 当前上级预选；当前上级不在合法目标里（理论上不该发生）时退回第一项
     select.value = options.some(option => option.id === (current ?? '')) ? (current ?? '') : (options[0]?.id ?? '');
+    moveRoomView = { form, roomId: room.id };
+    updateRoomMoveButtons(form, room);
     $('#room-move-go').onclick = () => {
       const parentId = select.value || null;
       // 成功后关掉设置对话框（里面的上级下拉已过期，重新打开会按新位置重算）；失败留着让人改选
@@ -1365,6 +1398,6 @@ export function initDialogs(ctx) {
   return {
     renderBans, renderLogs, renderGuild, openShare, applyAccent, defaultInvite, createAndCopyInvite, renderInvites, openChannelDialog,
       openRoomSettings, positionProfile, renderProfileVoice, eveRow, showResetPassword, openRoleDialog, renderSettings, renderAccents,
-    openGuildSettings, renderGuildHub, openUserSettings, openAdmin, renderAdminDialog, openMemberGroups, micError,
+    openGuildSettings, renderGuildHub, openUserSettings, openAdmin, renderAdminDialog, openMemberGroups, micError, refreshRoomMove,
   };
 }

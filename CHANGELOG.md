@@ -2,6 +2,15 @@
 
 本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.7.0 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
 
+## 2026-12-06 — `0.7.0-seat28`（移动频道第二步：同级排序）
+
+- 新：频道可**同级排序**。把频道拖到兄弟行的上沿 / 下沿 = 排到它前 / 后（中间仍是变成它的子频道）；频道设置里的「移动到…」旁边加 ▲ / ▼，可在同级可见兄弟里上移 / 下移。顺序落在频道可选字段 `order`（数字）上：同级排序键 `order ?? num ?? 0`，从没排过序的频道没有 `order` 字段，默认仍按创建时的 `num` 顺序，默认两级的数据与之前逐字节一致。
+- 接口：`POST /api/room-move` 的 body 扩展为 `{room, parent, before?}`。`before` = 插到该兄弟之前，`null` / 缺省 = 排到最后；只调顺序（`parent` 没变且有 `before`）时只写 `order`，不驱逐任何人，日志用新的 `log.reorderRoom`（细节 `log.reorderRoomBefore` / `log.reorderRoomEnd`）。目标就是当前位置时返回 `unchanged:true`，不写库也不写日志。`before` 不是目标上级下的另一个可见频道 → 400 `err.moveBefore`。
+- 新建频道：创建分支的 `num` 改为取「已有 `num` / `order` 的最大值 + 1」（至少 1000 + 1），所以调序之后新建的频道仍排在同级最后；默认没有 `order` 时结果与现在完全相同。
+- 数据与隐私：同级顺序落在频道的可选字段 `order` 上（推送是「按 id 的增删改差异」，不带顺序，只改数组位置推不出去）；排序键 = `order`，没有则用创建时递增的 `num`，所以**没排过序的频道数据不变、顺序不变**（已用生产数据核对：所有同级组按 `num` 排序与现有顺序一致）。调序**只改被移频道自己的键**（取新邻居键的中点；插到最前 = 后邻 − 1；排到最后 = 前邻取整 + 1），其它兄弟（包括普通成员看不见的隐藏频道）的键一律不动，所以看得见的兄弟键之间的差值不会暴露隐藏频道的存在；相邻键之间没有空隙（精度耗尽）时才退回整组重新编号。
+- Bot API：`GET /api/v1/meta` 的 `rooms` 改为按同一排序键输出，SeAT 插件看到的频道顺序与界面一致。
+- 测试：`room-move-model.mjs` 补 `roomOrderKey / sortRooms / siblingsOf / orderPlan / moveError(before)` 的断言；新增 `tests/room-order.sh`（三级 API）与 `tests/room-order-2.sh`（默认两级 API）；现有非 SFU 脚本（含第一步的 `room-move.sh` / `room-move-2.sh`）重跑。
+
 ## 2026-12-06 — `0.7.0-seat27`（移动频道：改上级）
 
 - 新：频道可改上级（`POST /api/room-move`，body `{room, parent}`；`parent` 为 `null` = 顶级）。服务端与浏览器共用纯函数 `overlay/public/room-move.js`；拖拽频道行与频道设置里的「移动到…」都能用。移动整棵子树时只改 `parent` / `path`，第 3 级才写 `path`，默认两级仍与上游数据一致；`path` 不再创建后固定。

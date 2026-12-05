@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
 import { t } from '../public/i18n.js';
 import { activeSeconds, canHaveChildren, hasSeeRule, isGlobal, levelOf, maxGroups, roles, roomPath, ruleGroups } from '../public/model.js';
+import { sortRooms } from '../public/room-move.js';
 import { alertForwardEnabled, altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, externalPolicyOf, extraOrigins, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, listenMax, localRequest, logMeta, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, roomLevels, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
@@ -214,12 +215,15 @@ const forkStrings = {
     'app.profile.avatarManaged': '头像由 SeAT 同步，使用你 EVE 主角色的肖像。',
     // [fork] 频道移动（FRONT）：拖拽与设置里的「移动到…」共用；{room} 由 confirm 填入频道名
     'app.room.moveTo': '移动到…', 'app.room.moveTop': '顶层', 'app.room.moveHere': '移动',
-    'app.room.moveDropTop': '移到顶层', 'app.room.moveConfirmHidden': '移动「{room}」会改变隐藏状态，确定继续吗？' },
+    'app.room.moveDropTop': '移到顶层', 'app.room.moveConfirmHidden': '移动「{room}」会改变隐藏状态，确定继续吗？',
+    // [fork] 同级排序（FRONT2）：频道设置里 ▲ / ▼ 按钮的悬停 / 无障碍标签
+    'app.room.moveUp': '上移', 'app.room.moveDown': '下移' },
   en: { 'ui.botScopeAdmin': 'Manage admin (OW/VP/MA) roles and passwords (the server needs BOT_MANAGE_PROTECTED)', 'app.bot.scope.members:admin': 'Admins',
     'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
     'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT).",
     'app.room.moveTo': 'Move to…', 'app.room.moveTop': 'Top level', 'app.room.moveHere': 'Move',
-    'app.room.moveDropTop': 'Move to top level', 'app.room.moveConfirmHidden': 'Moving "{room}" changes its hidden state. Continue?' },
+    'app.room.moveDropTop': 'Move to top level', 'app.room.moveConfirmHidden': 'Moving "{room}" changes its hidden state. Continue?',
+    'app.room.moveUp': 'Move up', 'app.room.moveDown': 'Move down' },
 };
 // [fork] LISTEN_MAX 的界面文案:只有上限不是默认的 3 时才追加覆盖(默认环境下 forkStringsSnippet 的输出与现在逐字节一致)。
 // 数字写死在上游 i18n/server.js 的 err.listenLimit 与 i18n/app.js 的 app.room.listenFrom(CRLF 大文件,不整文件覆盖),这里照现有 seat13 的做法按需覆盖。
@@ -462,7 +466,8 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     const guild = guildView(g);
     return reply(res, 200, {
       guild: { name: guild.name, number: guild.number, reception: guild.reception, lang: guild.lang, timeZone: guild.timeZone },
-      rooms: g.rooms.map(roomAccess),
+      // [fork seat28] 频道按同级排序键输出,与界面看到的顺序一致(SeAT 插件据此展示频道列表)。
+      rooms: sortRooms(g.rooms).map(roomAccess),
       groups: (g.settings.groups || []).map(({ id, name }) => ({ id, name })),
       roles: botRoles.map(id => ({ id, name: t('zh-CN', roles[id].name), nameEn: t('en', roles[id].name) })),
       roleNames: g.settings.roleNames || {},
