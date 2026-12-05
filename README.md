@@ -117,7 +117,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 
 - **右侧成员列表 / 资料卡**：所有人只显示「在线」/「离线」，不显示别人在哪个频道——同频道、MA、VP、OW、站长也一样。
 - **左侧语音频道树**：按频道自己的「看人数 / 有谁」规则（`peekMinRole` / `peekGroups`）显示成员；有权限的看得到谁在频道里，没权限的看不到。本人所在的频道始终保留自己。
-- 实现上，服务端仍保留成员的 `room` 供 `voice.js` 建连（否则语音会断），只给非本人加 `roomHidden: true`，前端所有成员列表 / 频道树 / 资料卡按它过滤。**这是展示层隐私，不是加密**：浏览器开发者工具里仍能看到 `room` 字段。要连底层字段也隐藏，需要改成纯 SFU 服务端路由。
+- 实现上，服务端照常下发成员的 `room`（`voice.js` 建连要用；而且同一分桶的人共用同一份成员列表与增量，列表里不能有「因观看者而异」的字段——seat16–19 曾给「别人」打 `roomHidden` 标，结果先连上的人的位置会泄露给所有人、别人的进出提示音失效，seat20 起改正），由前端按「是不是本人」决定显示不显示别人的位置（`hidesRoom`）。它只管**显示**：同频道才有的功能（悬浮窗名单、进出提示音、触屏资料卡里的音量条）照旧按 `room` 判断。**这是展示层隐私，不是加密**：浏览器开发者工具里仍能看到 `room` 字段。要连底层字段也隐藏，需要改成纯 SFU 服务端路由。
 - 配置示例（只让 MA 及以上看到 `team-a` 里有谁）：
 
 ```sh
@@ -152,9 +152,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat19 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat20 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat19`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat20`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
@@ -174,6 +174,7 @@ SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
 只对 `127.0.0.1` 上的**假数据**试验实例运行：
 ```sh
 cd tests
+# 没有 Docker 栈也想快速回归：./dev-run.sh authority.sh password.sh protected.sh …（每个脚本起一个一次性实例、不带 SFU，需要 node ≥ 24；SFU 相关的 connections / nodes / group-shout 与 e2e 只能在试验实例上跑）
 OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → 站长会话 → Bot 令牌 → 一个手工账号
 ./authority.sh                                           # 移出 OW/VP/MA、孤儿清理、仍受保护项
 ./newfeat.sh                                             # 名字锁定、语音日志端点、频道三规则与泄露检查
@@ -183,6 +184,8 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./password.sh                                            # Bot 设置密码：校验 / 设置并登录 / 旧会话与旧口令作废 / 用户名冲突 / OW·VP·MA 不可 / 限流 / 日志与响应里没有口令
 ./protected-off.sh                                       # 默认环境（全关）回归：给 OW·VP·MA 设密码仍 403 err.botProtectedRole、sync 不改受保护身份、guild/owner 403 err.botManageProtectedOff、外部账号照常能改密码、members:admin 令牌 VP 失败站长成功
 ./protected.sh                                           # 全开（BOT_MANAGE_PROTECTED=1 EXTERNAL_PASSWORD_ONLY=1）：令牌权限、给 VP·MA·非站长 OW 设密码、sync 任命/撤换 VP·MA（manageProtected + vp 上限 + 批量）、POST /api/v1/guild/owner（幂等/并发/限流/日志）、外部账号锁定与手工账号不受影响
+./external-managed.sh                                    # EXTERNAL_PASSWORD_ONLY 的判定（纯函数 externalManagedBy）：开关 × 外部身份 × 站长账号的真值表（需 RV_APP_DIR，dev-run.sh 会设）
+./shared-members.sh                                      # 成员列表对所有人一致、增量重建 == 整份快照（三个人依次连上事件流再进出频道；seat16–19 的按观看者打标会让它失败）
 ./connections.sh                                         # 连接记录：进入语音时记下 IP 与客户端、去重、增量读取、资料卡权限、状态快照里没有 IP（实例需 CONNECTION_LOG=1、TRUST_PROXY=1，SFU 开着）
 ./group-shout.sh                                         # 组内喊话：只有 CA 及以上能喊（CA 只能喊自己所在的组）；说话态只给组内成员 / MA 及以上 / 说话者本人看（含 OBS 叠加页）；停止与降级后收回
 ./overlay-view.sh                                        # 悬浮窗 / 叠加页的名字渲染（纯函数，在一次性容器里跑镜像里的文件，不需要实例）：显示名已含角色名时不再重复接一段
@@ -191,6 +194,8 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 node udp-probe.mjs <站点 URL> --user … --pass … --expect-ip <节点 IP>   # 不用浏览器，端到端验证「玩家→节点→源站 SFU」的 UDP 链路
 e2e/profile-conn.sh                                      # 真浏览器：普通成员进语音 → 站长的资料卡里看得到「连接 IP · 客户端」，普通成员看不到（需 CONNECTION_LOG=1）
 e2e/groupshout.sh                                       # 真浏览器三人：同组跨频道收得到音频、同频道不在组的人收不到且界面上看不到谁在喊（见 tests/e2e/README.md）
+e2e/account-form.sh                                     # 真浏览器：「账号与安全」表单各输入项的显隐（全关 = 与上游一致；EXTERNAL_PASSWORD_ONLY 只锁带外部身份的账号；见脚本头的三种实例配置）
+e2e/same-room.sh                                        # 真浏览器两人：同频道才有的功能（进出提示音、触屏资料卡音量条）照常，别人的频道不显示、不因谁先连上而泄露（RV_FIRST=A|B、RV_TOUCH=1 各跑一遍）
 ```
 
 ## 跟进上游

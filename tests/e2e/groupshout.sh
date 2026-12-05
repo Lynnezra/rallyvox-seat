@@ -6,14 +6,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 source "$HERE/../lib.sh"
 URL=${1:-$B}; SHOTS=${2:-.}
 RUN=$((RANDOM % 900 + 100)); GN="喊话测试组$RUN"
-onboard() { local ext=$1 nm=$2 jar=$3 user=$4 groups=$5 role=${6:-member} scope=${7:-}
+onboard() { local ext=$1 nm=$2 jar=$3 user=$4 groups=$5 role=${6:-member} scope=${7:-}   # jar 只用来命名成员 id 文件
   bot POST /api/v1/members/sync "$(jq -n --arg e "$ext" --arg n "$nm" --argjson g "$groups" --arg r "$role" --arg s "$scope" \
     '{provider:"eve",externalId:$e,name:$n,role:$r,groups:$g,identities:[{provider:"eve",id:$e,name:"pilot",corpTicker:"GS",main:true}]} + (if $s=="" then {} else {scope:$s} end)')"
   local id; id=$(printf '%s' "$BODY" | jq -r '.member.id'); echo "$id" > "$W/$jar.id"
-  bot POST /api/v1/members/activate "$(jq -n --arg m "$id" '{memberId:$m}')"
-  local tok; tok=$(printf '%s' "$BODY" | jq -r '.url' | sed 's/.*token=//')
-  curl -s -o /dev/null -c "$W/$jar.jar" -H "Origin: $B" --data-urlencode "token=$tok" "$B/api/auth/activate"
-  call "$jar" POST /api/account "$(jq -n --arg u "$user" '{username:$u,password:"Member-Pass-2026!"}')"; }
+  # 用 seat12 的「设置密码」接口给成员设好用户名和密码（实例开着 EXTERNAL_PASSWORD_ONLY 时，成员自己不能在 RallyVox 里设）
+  bot POST /api/v1/members/password "$(jq -n --arg m "$id" --arg u "$user" '{memberId:$m,username:$u,password:"Member-Pass-2026!"}')"
+  [ "$CODE" = 200 ] || echo "给 $user 设密码失败：HTTP $CODE"; }
 bot POST /api/v1/groups "$(jq -n --arg a "$GN" '{names:[$a]}')"; GA=$(printf '%s' "$BODY" | jq -r '.groups[0].id')
 onboard $((14000+RUN)) "声音发言者$RUN" ea "ea$RUN" "[\"$GA\"]" ca teams
 onboard $((14100+RUN)) "声音听众$RUN"   eb "eb$RUN" "[\"$GA\"]"

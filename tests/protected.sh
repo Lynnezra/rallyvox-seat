@@ -104,4 +104,17 @@ echo "===== 现任 OW 在 sync 里传 role:vp：不因 VP 已满 3 位而报错�
 botadmin POST /api/v1/members/sync "$(jq -n --arg e "ow$N" '{provider:"eve",externalId:$e,role:"vp",manageProtected:true}')"
 chk "对现任 OW 传 vp → 200" "$CODE" 200; chk "protected" "$(jqb '.protected')" true; chk "仍是 owner" "$(jqb '.member.role')" owner
 
+echo "===== 受保护操作后，在线的管理层经 SSE 收到 notice（普通成员收不到）====="
+curl -sN -m 7 -b "$W/owner.jar" -H "Origin: $B" "$B/events" > "$W/sse-owner.txt" 2>/dev/null & SSE_OWNER=$!
+curl -sN -m 7 -b "$W/plainuser.jar" -H "Origin: $B" "$B/events" > "$W/sse-plain.txt" 2>/dev/null & SSE_PLAIN=$!
+sleep 1.5
+botadmin POST /api/v1/members/sync "$(jq -n --arg e "sse$N" --arg n "通知用MA$N" '{provider:"eve",externalId:$e,name:$n,role:"ma",manageProtected:true,identities:[{provider:"eve",id:$e,name:"pilot",corpTicker:"TST",main:true}]}')"
+chk "任命一位新 MA → 201" "$CODE" 201
+wait "$SSE_OWNER" "$SSE_PLAIN" 2>/dev/null
+chk "站长的事件流连上了" "$(grep -c '^: connected' "$W/sse-owner.txt")" 1
+chk "站长收到 notice.botRoleProtected" "$(grep -c 'notice.botRoleProtected' "$W/sse-owner.txt")" 1
+chk "通知里带了新 MA 的名字" "$(grep 'notice.botRoleProtected' "$W/sse-owner.txt" | grep -c "通知用MA$N")" 1
+chk "普通成员的事件流连上了" "$(grep -c '^: connected' "$W/sse-plain.txt")" 1
+chk "普通成员收不到 notice.botRoleProtected" "$(grep -c 'notice.botRoleProtected' "$W/sse-plain.txt")" 0
+
 echo; [ "$FAIL" = 0 ] && echo "全部通过" || { echo "有失败项"; exit 1; }

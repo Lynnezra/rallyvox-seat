@@ -145,6 +145,11 @@ document.addEventListener('close', event => {
 // 零社区账号的快照里 rooms 是空数组:与未登录一样拿示例频道垫底(被零社区引导页盖住),免得界面没有可选中的频道
 function rooms() { return state.rooms?.length ? state.rooms : localizedInitialRooms(lang); }
 function members() { return state.members || demoMembers(); }
+// [fork] 别人在哪个频道不显示（成员面板 / 资料卡只写在线或离线；频道树按「看人数」权限）。只在前端按「是不是本人」判断：
+//   服务端下发的成员列表所有人共用同一份、不分观看者（增量按分桶共用，不能因人而异）。只用于「显示位置」；
+//   「同频道才有的功能」（悬浮窗名单、进出提示音、资料卡音量）照旧按 room 判断——对方就在你的频道里，位置本来就是公开的。
+//   还没登录（state.member 为空，成员列表是演示数据）时没有「别人」可言，不隐藏——也避免后面拿空的 self 去调 canPeekRoom。
+const hidesRoom = member => Boolean(state.member) && member.id !== state.member.id;
 function roomName(id) { return rooms().find(room => room.id === id)?.name || ''; }
 function groupName(id) { return (state.groups || []).find(group => group.id === id)?.name || id; }
 const roomOf = member => rooms().find(room => room.id === member?.room);
@@ -317,7 +322,7 @@ function renderTree() {
   // 防间谍:社区设了人数统计可见范围时,身份不够的人不显示频道人数
   const showCounts = canSeeCounts(self, state.guild);
   const row = (room, depth) => {
-    const occupants = members().filter(member => member.room === room.id && (!member.roomHidden || canPeekRoom(self, room, state.guild, rooms())));
+    const occupants = members().filter(member => member.room === room.id && (!hidesRoom(member) || canPeekRoom(self, room, state.guild, rooms())));
     const kids = rooms().filter(item => item.parent === room.id);
     const open = !collapsed.has(room.id);
     // 未读:本频道显示条数;折叠后子频道有未读时只加粗
@@ -374,7 +379,8 @@ function renderRoster() {
       lastGroup = group;
     }
     const canEdit = state.member && menuItems(member).some(item => item.action !== 'dm');
-    const sub = member.roomHidden ? (member.online ? tr('app.status.online') : tr('app.status.offline')) : (talkLabel(member) || roomName(member.room) || (member.online ? tr('app.status.online') : tr('app.status.offline')));
+    // 说话状态（正在说话 / 喊话 → 目标）照旧显示——服务端只把能看的说话态发给你，且它不是「在哪个频道」；只有频道名对别人隐藏
+    const sub = talkLabel(member) || (hidesRoom(member) ? '' : roomName(member.room)) || (member.online ? tr('app.status.online') : tr('app.status.offline'));
     const contents = `${avatar(member)}<span class="member-name"><strong class="truncate" title="${esc(fullName(member))}">${nameHtml(member, 'truncate', true, true)}${activeDot(member)}</strong><small>${levelHtml(member)}<span class="truncate">${esc(sub)}</span></small></span>${tempTag(member)}${mutedMark(member)}${roleIcon(member)}`;
     const cls = `member-row ${member.online ? '' : 'offline'}`;
     const html = canEdit ? `<button class="${cls}" type="button" data-member="${member.id}"${canMoveMember(member) ? ' draggable="true"' : ''} aria-haspopup="menu" title="${tr('app.member.manageHint')}" aria-label="${tr('app.roster.manage', { name: esc(member.name) })}">${contents}</button>` : `<div class="${cls}" data-member="${member.id}">${contents}</div>`;
@@ -402,7 +408,7 @@ function renderVoice() {
   const incoming = self ? members().filter(member => canHear(member, self, rooms()) && member.talking !== 'current') : [];
 
   // 频道舞台
-  const occupants = members().filter(member => member.room === selectedRoom.id && (!member.roomHidden || canPeekRoom(self, selectedRoom, state.guild, rooms())));
+  const occupants = members().filter(member => member.room === selectedRoom.id && (!hidesRoom(member) || canPeekRoom(self, selectedRoom, state.guild, rooms())));
   const currentRoom = awayVoice ? tr('app.voice.currentRoom', { room: `${awayVoice.guildName} · ${awayVoice.roomName}` }) : self?.room ? tr('app.voice.currentRoom', { room: roomName(self.room) }) : tr('app.voice.disconnected');
   const joinHint = esc(currentRoom + (occupants.length && canSeeCounts(self, state.guild) ? tr('app.voice.occupants', { count: occupants.length }) : ''));
   const joinBar = !joined ? `<div class="stage-empty"><span class="grow truncate" title="${joinHint}">${joinHint}</span><button class="button primary" type="button" data-action="connect">${voiceRoom ? tr('app.voice.switch') : tr('app.voice.join')}</button></div>` : '';
@@ -599,7 +605,7 @@ function render() {
   const gear = self && manages(self, current) ? `<button class="ghost-icon" type="button" data-room-settings title="${tr('app.room.settings')}" aria-label="${tr('app.room.settings')}">${icon('gear')}</button>` : '';
   const thumb = current.image ? `<span class="room-thumb"><img src="/files/${esc(current.image)}" alt=""></span>` : icon('speaker');
   const heading = $('#room-heading');
-  const inRoom = members().filter(member => member.room === current.id && (!member.roomHidden || canPeekRoom(self, current, state.guild, rooms()))).length;
+  const inRoom = members().filter(member => member.room === current.id && (!hidesRoom(member) || canPeekRoom(self, current, state.guild, rooms()))).length;
   const back = `<button class="ghost-icon m-only" type="button" data-tab-go="channels" aria-label="${tr('app.mobile.back')}">${icon('back')}</button>`;
   const stageToggle = inRoom ? `<button class="ghost-icon m-only stage-toggle" type="button" data-stage-toggle aria-pressed="${!$('.app').classList.contains('stage-off')}" aria-label="${canSeeCounts(self, state.guild) ? tr('app.mobile.occupants', { count: inRoom }) : tr('app.mobile.occupantsToggle')}">${icon('users')}${canSeeCounts(self, state.guild) ? `<span>${inRoom}</span>` : ''}</button>` : '';
   if (setHtml(heading, `${back}${thumb}<strong class="truncate" title="${esc(current.name)}">${esc(current.name)}</strong><span class="crumb truncate" title="${esc(subtitle)}">${esc(subtitle)}</span>${mode ? `<span class="mode-tag ${current.mode}" title="${tr(mode.hint)}">${tr(mode.name)}</span>` : ''}<span class="spacer"></span>${current.description ? `<span class="desc truncate" title="${esc(current.description)}">${esc(current.description)}</span>` : ''}${stageToggle}${self ? `<button class="ghost-icon" type="button" data-share title="${tr('app.room.share')}" aria-label="${tr('app.room.share')}">${icon('link')}</button>` : ''}${gear}`)) heading.append(rosterOpen);
@@ -676,7 +682,7 @@ $('#room-notice').onclick = event => {
 let pip;
 function overlayData() {
   const self = state.member;
-  return { lang, room: roomName(self?.room) || null, members: members().filter(member => self?.room && member.room === self.room && !member.roomHidden), mode: settings.overlay };
+  return { lang, room: roomName(self?.room) || null, members: members().filter(member => self?.room && member.room === self.room), mode: settings.overlay };
 }
 let desktopOverlay;
 function renderPip() {
@@ -1185,7 +1191,7 @@ function accept(next, incremental = false) {
   if (next.account?.username) localStorage.setItem(usernameKey, next.account.username);
   const room = next.member?.room;
   if (incremental && room && room === state.member?.room && next.members !== state.members && settings.channelSounds && !voice.deafened) {
-    const occupants = list => new Set(list.filter(member => member.room === room && !member.roomHidden).map(member => member.id));
+    const occupants = list => new Set(list.filter(member => member.room === room).map(member => member.id));
     const before = occupants(state.members);
     const after = occupants(next.members);
     if ([...after].some(id => !before.has(id))) voice.playChannelSound(true);

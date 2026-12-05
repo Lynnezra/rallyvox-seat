@@ -33,8 +33,8 @@ const HOOK = () => {
   window.RTCPeerConnection.prototype = Native.prototype;
 };
 
-export async function newPage(browser, origin, { permissions = ['microphone'] } = {}) {
-  const context = await browser.newContext({ permissions, viewport: { width: 1280, height: 800 }, locale: 'zh-CN' });
+export async function newPage(browser, origin, { permissions = ['microphone'], touch = false } = {}) {
+  const context = await browser.newContext({ permissions, viewport: { width: 1280, height: 800 }, locale: 'zh-CN', ...(touch ? { hasTouch: true } : {}) });
   await context.grantPermissions(permissions, { origin });
   const page = await context.newPage();
   await page.addInitScript(SETTINGS_HOOK);

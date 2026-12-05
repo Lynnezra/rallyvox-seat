@@ -746,9 +746,9 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const visibleRooms = skip.messages || new Set(shared.rooms.filter(room => canEnter(self, room, shared.guild, shared.rooms)).map(room => room.id));
   // 防间谍:本人看不到的频道与语音位置不下发
   const privacy = privacyView(self, lookup);
-  // 成员列表隐私：所有人只看得到谁在线，看不到别人在哪个频道（同频道、MA+、站长也不例外）。
-  // room 本身保留给 voice.js 建连（否则语音会断），前端只读 roomHidden，不渲染别人的位置。
-  const members = (privacy?.members ?? shared.members).map(member => member.id === self.id ? member : { ...member, roomHidden: true });
+  // [fork] 成员列表里不能有「因观看者而异」的字段（如给别人的条目打 roomHidden）：同一分桶的连接共用同一份共享列表的指纹与增量（见 notifyNow），
+  //   按观看者打标会让桶里第一个人的视图被当成全桶的视图发出去——他的位置泄露给所有人、别人自己的条目被标成隐藏。
+  //   「别人在哪个频道不显示」是前端按「是不是本人」判断的（app.js 的 hidesRoom）；room 本身照常下发，语音建连要用。
   const messages = skip.messages ? undefined : g.messages.filter(item => visibleRooms.has(item.room));
   // 黑名单只给 MA 及以上看,不下发设备指纹与账号 id
   const bans = isGlobal(self?.role) && !skip.bans ? g.bans.map(banView) : undefined;
@@ -769,7 +769,7 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const botTokens = user?.superAdmin ? (g.settings.botTokens || []).map(({ hash, ...entry }) => entry) : undefined;
   // 同设备多号提示:只给本社区 MA+,只有成员 id
   const altUserIds = isGlobal(self?.role) ? altGroups(g).ids : undefined;
-  return { ...shared, ...(privacy && { rooms: privacy.rooms, groups: privacy.groups }), members, member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
+  return { ...shared, ...(privacy && { rooms: privacy.rooms, members: privacy.members, groups: privacy.groups }), member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
 }
 
 export const sharedLists = ['members', 'rooms'];
