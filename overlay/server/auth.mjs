@@ -1,4 +1,5 @@
-// [fork] 本文件在上游 v0.6.1 基础上只改了一处：注册时的成员数上限 500 → memberMax（MEMBER_MAX 开关，默认 500；AGPL-3.0 §5 修改声明）
+// [fork] 本文件在上游 v0.6.1 基础上只改了两处（AGPL-3.0 §5 修改声明）：注册时的成员数上限 500 → memberMax（MEMBER_MAX 开关，默认 500）；
+//   把 usernamePattern / hashPassword / validPassword 三个原本私有的函数导出，供外部系统设置成员密码的 Bot 端点（POST /api/v1/members/password）复用
 // 账号:密码派生与校验、登录防爆破、注册(含可选的邮箱验证码)/ 登录 / 会长恢复 / 改密 / 重置密码、邀请链接、黑名单、叠加密钥
 import { randomBytes, randomInt, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -13,7 +14,7 @@ let scryptAsync = promisify(scrypt);
 // 仅供测试:替换密码派生函数,用来在派生途中暂停、复现竞态
 export const setScryptForTest = run => { scryptAsync = run; };
 export const attempts = registerLimiter(new Map(), 60_000);
-const usernamePattern = /^[a-z0-9_]{3,20}$/;
+export const usernamePattern = /^[a-z0-9_]{3,20}$/;
 let passwordJobs = 0;
 
 export async function derivePassword(password, salt) {
@@ -26,7 +27,7 @@ export async function derivePassword(password, salt) {
   }
 }
 
-async function hashPassword(password) {
+export async function hashPassword(password) {
   const salt = randomBytes(16);
   const hash = await derivePassword(password, salt);
   return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
@@ -37,7 +38,7 @@ async function checkPassword(password, stored) {
   const actual = await derivePassword(password, Buffer.from(salt, 'base64'));
   return timingSafeEqual(actual, Buffer.from(hash, 'base64'));
 }
-function validPassword(password) {
+export function validPassword(password) {
   if (typeof password !== 'string' || password.length < 8 || password.length > 128) reject(400, 'err.passwordLength');
   return password;
 }

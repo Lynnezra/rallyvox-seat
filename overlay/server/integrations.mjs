@@ -1,7 +1,8 @@
 // 外部集成:EVE 同步与 SSO 回调、外部管理 Bot API(/api/v1/*)、一次性激活、外部接口令牌
 // [fork 2026-12-03] 本文件在上游 v0.6.1 基础上做了修改（AGPL-3.0 §5 修改声明）：
 //   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / BOT_API_LOCAL_ONLY（默认全部关闭 = 与上游行为一致）；
-//   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）、POST /api/v1/role-names（身份显示名）；开关 MEMBER_MAX（成员数上限，默认 500）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups。
+//   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）、POST /api/v1/role-names（身份显示名）；开关 MEMBER_MAX（成员数上限，默认 500）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups；
+//   再新增 POST /api/v1/members/password（外部系统替成员设登录用户名 / 密码，OW / VP / MA 不可）与 GET /api/v1/connections（进入语音时的 IP 与客户端，需 CONNECTION_LOG=1 与 audit:read）；成员列表多出 username / hasPassword / connection。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
@@ -10,11 +11,14 @@ import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/mo
 import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
-import { createTempLink, purgeGuildTemps, revokeTempLink } from './auth.mjs';
+import { createTempLink, hashPassword, purgeGuildTemps, revokeTempLink, usernamePattern, validPassword } from './auth.mjs';
+import { connectionLogEnabled, lastConnection, listConnections } from './connections.mjs';
 
 // ===== EVE 集成(每个社区各自配置):角色归属刷新、规则同步、退团处置 =====
 const eveStates = new Map();
 const eveSyncAttempts = registerLimiter(new Map(), 60_000);
+// [fork] 外部系统替成员设密码：同一成员每分钟最多 5 次
+const botPasswordSets = registerLimiter(new Map(), 60_000);
 const eveSystem = { id: null, name: 'EVE Online' };
 // 昵称全服唯一:重名时加 #2…#9 后缀;都被占用则返回 null
 // members:批量同步时同批里刚建 / 改名、还没写库的成员也算占用
@@ -223,7 +227,8 @@ const activateTokens = new Map();
 function botMember(member) {
   const { id, name, role, scope, muted, online, room, joinedAt } = publicMember(member);
   // 语音时长按整秒(不按小时取整),供 SeAT / AA 统计活跃、清理僵尸号
-  return { id, name, role, scope, muted, online, room, joinedAt, identities: member.identities || [], groups: member.groups || [],
+  // [fork] username / hasPassword：外部系统据此告诉成员「登录名是什么、有没有设过密码」（不含口令哈希）
+  return { id, name, role, scope, muted, online, room, joinedAt, username: member.username ?? null, hasPassword: Boolean(member.passwordHash), identities: member.identities || [], groups: member.groups || [],
     voiceSeconds: Math.floor(member.voiceSeconds || 0), weekVoiceSeconds: Math.floor(weekSeconds(member)), active: weekSeconds(member) >= activeSeconds, level: levelOf(member.voiceSeconds) };
 }
 
@@ -425,7 +430,10 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     // 可叠加的过滤:online=1 只要在线的;room=<频道 id> 只要此刻在该语音频道里的(频道不存在时为空)
     const online = ['1', 'true'].includes(searchParams.get('online'));
     const room = searchParams.get('room');
+    // [fork] CONNECTION_LOG=1 且令牌有 audit:read 时，每个成员多一个 connection（最近一次进入语音的 IP 与客户端；离线成员为 null）
+    const withConnection = connectionLogEnabled && token.scopes.includes('audit:read');
     const list = (provider === null ? g.members : [find(provider, externalId)].filter(Boolean)).map(botMember)
+      .map(member => (withConnection ? { ...member, connection: lastConnection(member.id) } : member))
       .filter(member => (!online || member.online) && (room === null || member.room === room));
     return reply(res, 200, { members: list });
   }
@@ -451,6 +459,18 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     const sorted = [...g.logs].sort((a, b) => a.at - b.at);
     const picked = since === null ? sorted.slice(-limit).reverse() : sorted.filter(log => log.at > since).slice(0, limit);
     return reply(res, 200, { logs: picked.map(({ id, at, actor, actorName, actionCode, action, targetName, detail }) => ({ id, at, actor, actorName, actionCode, action, targetName, detail })) });
+  }
+  // [fork] 连接记录(audit:read；CONNECTION_LOG=1 才有数据)：谁、从哪个 IP、用什么客户端进入语音。从旧到新排列：带 since 时取 at > since 的最旧 limit 条(增量归档)，
+  // 不带 since 时取最新的 limit 条(默认 200，最多 500)；member=<成员 id> 只看某人。enabled=false 表示服务端没开这项记录
+  if (req.method === 'GET' && path === '/api/v1/connections') {
+    need('audit:read');
+    const number = (key, fallback) => {
+      const value = Number(searchParams.get(key) ?? fallback);
+      return Number.isFinite(value) ? value : reject(400, 'err.params');
+    };
+    const limit = Math.min(500, Math.max(1, Math.floor(number('limit', 200))));
+    const since = searchParams.get('since') === null ? null : number('since');
+    return reply(res, 200, { enabled: connectionLogEnabled, connections: listConnections({ since, limit, memberId: searchParams.get('member'), guildId: g.id }) });
   }
   // [fork] 语音进出日志(audit:read)：at > since 的从旧到新取 limit 条(默认 200，最多 500)，便于外部系统增量归档；more=true 表示还有更多，用最后一条的 at 当下一次的 since。
   // 库里只留 30 天、每社区最多 5000 条，须及时拉走。含隐藏频道（这是系统级审计，不按人过滤）
@@ -701,6 +721,33 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       persistGuild(g, withLog(g, actor, 'log.botActivate', subject));
       notify();
       return reply(res, 200, { url: `${base}/api/auth/activate?token=${raw}`, expiresAt });
+    }
+    // [fork] 外部系统（SeAT）替成员设置登录用户名 / 密码：外部系统已经确认了「你是你」，成员忘了密码时不用旧密码、不用邮箱就能设新的。
+    // 与 activate 同一道保护：OW / VP / MA 不可（令牌泄露最坏是被删人，夺不了管理层账号）；跨社区共用的账号、临时访客也不可。
+    // 用户名：账号还没有用户名时必填，已有时可不传（沿用）。设置成功后清空该账号全部登录会话（其他设备被登出）。口令只在本次请求里出现，不写日志。
+    case '/api/v1/members/password': {
+      need('members:write');
+      const subject = input.memberId !== undefined ? g.members.find(item => item.id === input.memberId) : find(input.provider, text(String(input.externalId ?? ''), 64));
+      if (!subject || subject.temp) reject(404, 'err.memberMissing');
+      if (botProtected(subject.role)) reject(403, 'err.botProtectedRole');
+      if (sharedAccount(subject)) reject(403, 'err.botCrossGuild');
+      const password = validPassword(input.password);
+      if (input.username !== undefined && typeof input.username !== 'string') reject(400, 'err.params');
+      const username = (input.username === undefined ? '' : text(input.username, 20).toLowerCase()) || userById(subject.id)?.username || '';
+      if (!usernamePattern.test(username)) reject(400, 'err.username');
+      if (data.users.some(item => item.username === username && item.id !== subject.id)) reject(409, 'err.usernameTaken');
+      limitMember(botPasswordSets, subject.id, 60_000, 5, 'err.attempts');
+      const passwordHash = await hashPassword(password);
+      // 派生期间对方可能已被移出、被提拔成管理层或改了密码：以最新数据为准
+      const fresh = guildData(g.id);
+      const current = fresh?.members.find(item => item.id === subject.id);
+      if (!current || botProtected(current.role) || sharedAccount(current) || current.passwordHash !== subject.passwordHash) reject(409, 'err.resetPassword');
+      const next = { ...userById(current.id), username, passwordHash, sessions: [] };
+      persistGuild(fresh, withLog(fresh, actor, 'log.botSetPassword', current), () => {});
+      persist({ ...data, users: data.users.map(item => (item.id === next.id ? next : item)) });
+      closeRevokedStreams(next);
+      notify();
+      return reply(res, 200, { ok: true, username });
     }
     case '/api/v1/temp-links': {
       need('members:write');

@@ -70,8 +70,10 @@ const actionFor = code => Object.keys(settings.keys).find(key => settings.keys[k
 
 // 正在浏览的社区:请求都带上 X-Guild-Id(服务端据此决定作用于哪个社区、回哪个社区的快照);还不是任何社区的成员时不带,由服务端挑默认
 const guildHeader = () => (state.member && state.guild?.id ? { 'X-Guild-Id': state.guild.id } : {});
+// [fork] 每个请求带上客户端标识（桌面壳 desktop / 浏览器 web），服务端在「进入语音」时连同 IP 一起记录（CONNECTION_LOG=1）
+const clientHeader = { 'X-RallyVox-Client': desktop ? 'desktop' : 'web' };
 async function api(path, payload) {
-  const options = payload ? { method: 'POST', headers: { 'Content-Type': 'application/json', ...guildHeader() }, body: JSON.stringify(payload) } : { headers: guildHeader() };
+  const options = payload ? { method: 'POST', headers: { 'Content-Type': 'application/json', ...guildHeader(), ...clientHeader }, body: JSON.stringify(payload) } : { headers: { ...guildHeader(), ...clientHeader } };
   const response = await fetch(path, options);
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(payloadText(result) || tr('app.request.failed')), { code: result.code });

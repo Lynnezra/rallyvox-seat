@@ -10,6 +10,7 @@ import { findInvite, newMembership, smtpConfig, useInvite, validEmail } from './
 import { afkConfig, backupStatus, memberMax, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
 import { entrySdp, routeVoice, sfuLocalOnly, sfuOffer, sfuSend, sfuStatus, voiceProbe, voiceRouteKeys, voiceSlots } from './sfu.mjs';
 import { smtpInfo } from './smtp.mjs';
+import { connectionLogEnabled, lastConnection, listConnections, noteConnection } from './connections.mjs';
 
 const signalAttempts = registerLimiter(new Map(), 10_000);
 const voiceOfferAttempts = registerLimiter(new Map(), 60_000);
@@ -565,6 +566,13 @@ export const routes = {
       finishKick(g, subject, actor);
     } else reject(400, 'err.modAction');
   },
+  // [fork] MA 及以上查看某成员最近的连接（IP 与客户端）：此刻在线时 last 就是当前连接；另给最近 5 条。CONNECTION_LOG=1 才有数据
+  '/api/member-connection': ({ res, input, actor, g }) => {
+    if (!isGlobal(actor.role)) reject(403, 'err.action');
+    const subject = g.members.find(item => item.id === input.member);
+    if (!subject) reject(404, 'err.memberMissing');
+    return reply(res, 200, { enabled: connectionLogEnabled, online: streams.has(subject.id), last: lastConnection(subject.id), recent: listConnections({ memberId: subject.id, guildId: g.id, limit: 5 }) });
+  },
   '/api/voice/offer': async ({ req, res, input, actor, current, g }) => {
     if (!sfuBin) reject(404, 'err.action');
     if (!current) reject(409, 'err.joinVoice');
@@ -580,6 +588,8 @@ export const routes = {
     voiceSlots.delete(actor.id);
     voiceRouteKeys.delete(actor.id);
     routeVoice();
+    // [fork] 进入语音（建连）时记下 IP 与客户端（CONNECTION_LOG=1 才记）
+    noteConnection(req, actor, presence.get(actor.id));
     // [fork] 按入口主机名把 SDP 里的候选地址换成该入口节点的公网 IP（SFU_PUBLIC_IPS）
     return reply(res, 200, { sdp: entrySdp(answer.sdp, req), slots: voiceSlots.get(actor.id) || [] });
   },

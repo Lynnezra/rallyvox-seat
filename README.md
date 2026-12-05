@@ -1,12 +1,12 @@
 # rallyvox-seat
 
 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
-RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改过的 10 个源文件、构建/部署套件和测试脚本。
-*English: RallyVox v0.6.1 plus a small overlay patch set that makes an external system (SeAT) the single authority for membership, display names, permission groups, roles and channel visibility — with group shout, multi-entry deployment and overlay fixes on top. Every switch defaults to off (= upstream behavior). AGPL-3.0-only.*
+RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改 / 新增的 12 个源文件、构建/部署套件和测试脚本。
+*English: RallyVox v0.6.1 plus a small overlay patch set that makes an external system (SeAT) the single authority for membership, display names, permission groups, roles and channel visibility — with group shout, password setting from the external system, a voice-connection log (IP and client), multi-entry deployment and overlay fixes on top. Every switch defaults to off (= upstream behavior). AGPL-3.0-only.*
 
 ## 与上游 RallyVox 的不同
 
-**一句话**：上游 RallyVox 是通用的自部署游戏语音，成员、身份、频道权限靠它自己的网页界面手工管理。rallyvox-seat 在它之上叠一层小补丁，让**外部系统（如 SeAT）成为语音权限的唯一权威**——谁能进、叫什么名字、属于哪些权限组、是什么身份、哪些频道谁能看见 / 进入 / 看人数，都由外部系统决定并推送，之后持续对账纠偏；RallyVox 本身只是执行端。语音转发（SFU）是上游原样的，前端界面也几乎没动。新能力基本都是开关或新增接口，**默认关闭 = 与上游行为完全一致**；组内喊话和悬浮窗的显示修正没有开关，但没人对权限组喊话、显示名里不含角色名时，行为与上游相同。
+**一句话**：上游 RallyVox 是通用的自部署游戏语音，成员、身份、频道权限靠它自己的网页界面手工管理。rallyvox-seat 在它之上叠一层小补丁，让**外部系统（如 SeAT）成为语音权限的唯一权威**——谁能进、叫什么名字、属于哪些权限组、是什么身份、哪些频道谁能看见 / 进入 / 看人数，都由外部系统决定并推送，之后持续对账纠偏；RallyVox 本身只是执行端。语音转发（SFU）是上游原样的，前端界面也几乎没动。新能力基本都是开关或新增接口，**默认关闭 = 与上游行为完全一致**；组内喊话和悬浮窗的显示修正没有开关，但没人对权限组喊话、显示名里不含角色名时，行为与上游相同；连接记录有开关、默认关闭；Bot 新增的「设置密码」只在外部系统调用时才有作用。
 
 ### 功能一览
 
@@ -19,6 +19,8 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 - **组内喊话**：除频道、分层和全员广播外，可以对一个权限组喊话，跨频道也听得到。只有 CA 及以上能用，CA 只能喊自己所在的组；说话状态只给组内成员和管理层看，组外的人（包括 OBS 叠加页）看不到谁在对哪个组喊话。
 - **悬浮窗 / OBS 叠加页**：同步来的显示名已含角色名时只显示一次；名字再长也只显示省略号，不会撑出横向滚动条。
 - **语音进出日志**：外部系统可以增量拉取，用于考勤和归档。
+- **密码由外部系统代设**：成员在外部系统（SeAT）的页面里就能设置 / 修改自己的登录用户名和密码，不用先登进语音、也不用旧密码和邮箱；设好后其他设备的登录会话作废。OW / VP / MA 不开放（令牌泄露最坏是被删人，夺不了管理层账号），这三类仍走邮箱找回或站长重置。
+- **连接记录（IP 与客户端）**：成员进入语音时记下 IP 与客户端（浏览器 / 桌面客户端、系统）。外部系统（审计权限）可增量拉取，MA 及以上在成员资料卡里能看到；默认关闭，开启后只留在服务端的内存与一个可轮转的文件里，不进数据库、不进下发给成员的状态快照。
 - **多入口、源站不暴露**：语音源站只绑隧道地址，玩家经多个入口节点进来；服务端按玩家访问的入口主机名改写语音候选地址。Bot API 只收内网直连（带公网反代头一律拒绝，连令牌有没有效都探测不出）。配套的部署套件见 `deploy/`。
 - **AGPL §13 源码入口**：`/source` 跳到修改版源码。
 - 顺手修了上游的一个小 bug：只设了权限组、没设最低身份的频道，无权者尝试进入时会 500。
@@ -37,9 +39,11 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | 入口 | 一个 `PUBLIC_ORIGIN`；语音候选地址只有一个 | 多个入口主机名；候选地址按入口改写；Bot API 仅内网 |
 | 悬浮窗 / 叠加页 | 名字后面重复接「[缩写] 角色名」，名字一长就出现横向滚动条 | 只显示一次，超长用省略号，不出滚动条 |
 | 语音日志 | Bot API 里没有 | Bot 可以增量拉取 |
+| 登录密码 | 成员自己在 RallyVox 里设；忘记只能靠邮件找回（要配 SMTP）或站长重置 | 另可由外部系统通过 Bot API 替成员设置（OW / VP / MA 除外），成员在 SeAT 页面里自助修改 |
+| 成员从哪个 IP、什么客户端进语音 | 不记录 | 可选记录（开关）；Bot 可拉取，MA 及以上的资料卡可见 |
 | 默认行为 | — | 新增开关默认关闭，与上游一致；以覆盖文件的方式叠加，可对上游新版本重放 |
 
-**没改的**：语音转发（SFU）、数据库结构（不需要迁移），前端界面除了上面提到的几处（显示名、喊话入口、悬浮窗）都与上游一致。
+**没改的**：语音转发（SFU）、数据库结构（不需要迁移），前端界面除了上面提到的几处（显示名、喊话入口、悬浮窗、MA 及以上的成员资料卡里多一段连接信息）都与上游一致。
 **配套**：本仓库只含 RallyVox 这一侧。SeAT 一侧的插件（把资格、小队、规则推过来并持续对账）单独维护；任何外部系统都可以用同样的接口。
 
 ## 改了什么
@@ -58,6 +62,8 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `POST /api/v1/role-names` | 身份显示名（`members:write`）：`{"names":{"owner":"总指挥","ca":"FC"}}` 把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成外部系统自己的叫法（如 SeAT 小队名）；只改给出的身份，空字符串 / `null` = 恢复默认名。名字最长 20 字，不能含尖括号、引号、`&`、反引号和控制字符（防止注入前端字典），生效后不能重名（含另一身份正在用的默认名）。只改显示，不改权限。`GET /api/v1/meta` 多出 `roleNames`。实现：服务端在 `/i18n.js` 末尾追加一句 `Object.assign(zh / en, …)`，不改客户端代码；没设置时与上游逐字节一致；浏览器刷新后可见。名字会出现在**公开**的 `/i18n.js` 里；按请求域名对应的社区（没有则默认社区）取名字，多社区实例不适用 |
 | 悬浮窗 / OBS 叠加页的名字 | 同步来的显示名已含角色名（如「军团-昵称丨角色名」）时，叠加页只显示这一个名字，不再接「/ [缩写] 角色名」——那一段是重复内容，会把一行撑得很长（`.ov-row` 是 `max-content`），浮窗里冒出横向滚动条。昵称不含角色名时仍是上游的「[缩写] 角色名 / 昵称」。另给浮窗加一小段布局补丁（单列 `minmax(0,1fr)` + 行 `border-box`）：名字再长也只会显示省略号，不会撑出横向滚动条（真浏览器对比过：上游窗口一窄就会出，补丁后不会；内容不变的行与上游外观一致）。无开关，纯前端（`overlay-view.js`），主界面不变 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
+| `POST /api/v1/members/password` | 外部系统替成员设置登录用户名 / 密码（`members:write`）：`{"memberId":…,"password":…,"username":…}`（也可用 `provider` + `externalId` 找人）。密码 8–128 位；用户名 3–20 位小写字母 / 数字 / 下划线，账号已有用户名时可不传（沿用），被别人占用回 409 `err.usernameTaken`。成员忘了密码也能设（不要旧密码、不要邮箱，外部系统已确认过身份）；设好后该成员**所有登录会话作废**（其他设备被登出，正在进行的语音连接断开）。**OW / VP / MA 一律 403 `err.botProtectedRole`**（与激活链接同一道保护：令牌泄露不能借此接管管理层账号），跨社区共用的账号、临时访客也不可；同一成员每分钟最多 5 次（429）；口令只在请求里出现、响应不回显、日志不记（只记 `log.botSetPassword`）。`GET /api/v1/members` 与 sync 返回的成员多出 `username` / `hasPassword`（不含哈希） |
+| `CONNECTION_LOG=1` + `GET /api/v1/connections` | 连接记录：成员进入语音（WebRTC 建连）时记下成员、IP、客户端、频道。IP 与登录限流同一规则——`TRUST_PROXY=1` 时取入口节点传来的 `X-Real-IP`，否则取连接对端地址；客户端是浏览器 + 系统（从 User-Agent 解析），桌面客户端由前端在请求头 `X-RallyVox-Client: desktop` 里自报。同一人、同 IP、同客户端 10 分钟内的重连只记一次。留存：内存里最近 5000 条 + 数据目录下的 `connections.jsonl`（超过 8 MB 轮转一次、只留上一份），**不进数据库、不进状态快照**。读取：① `GET /api/v1/connections?since=<ms>&limit=&member=<成员 id>`（`audit:read`，旧→新，带 `since` 取更新的最旧 N 条便于增量归档，不带取最新 N 条，最多 500；`enabled=false` 表示服务端没开这项记录）；② `GET /api/v1/members` 在令牌有 `audit:read` 时每个成员多一个 `connection`（最近一条）；③ MA 及以上在网页的成员资料卡里看到一段「连接 IP · 客户端」折叠栏（`POST /api/member-connection`，普通成员一律 403）。默认关闭 = 与上游一致 |
 | `POST /api/v1/groups` | 创建 / 改名权限组（`members:write`）：`{"names":["组名",…]}` 批量创建（已有同名组不重复建、原样返回）、`{"name":…}`、`{"rename":<组 id>,"name":…}`。名字最长 20 字、不分大小写不能重名、每社区最多 100 个；不开放删除（组可能仍被频道规则引用）。让外部系统把自己的分组（如 SeAT 小队）镜像成权限组，不用在网页里一个个手建 |
 | `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），见下表；`GET /api/v1/meta` 的频道多出对应字段 |
 | `EXTRA_ORIGINS=https://a,https://b` | 多入口节点：除 `PUBLIC_ORIGIN` 外，这些 origin 的写请求也算同源（上游只认 `PUBLIC_ORIGIN` 一个）。其余 Origin 仍一律 403 |
@@ -98,9 +104,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## 构建与运行
 
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat11 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+docker build -t rallyvox-seat:0.6.1-seat12 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat11`，并在 `.env` 里加：
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat12`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
@@ -108,6 +114,7 @@ BOT_ADOPT_ORPHAN=1
 EVE_BIND_LOCKED=1
 BOT_API_LOCAL_ONLY=1
 NAME_LOCKED=1
+CONNECTION_LOG=1       # 记录进入语音时的 IP 与客户端（默认关）；IP 取自入口节点的 X-Real-IP，需同时 TRUST_PROXY=1
 # MEMBER_MAX=500        # 成员数上限：不设 = 500；0 = 不限
 SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
 ```
@@ -123,17 +130,20 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./role-names.sh                                          # 身份显示名：设置 / 读回 / /i18n.js 注入与 ETag / 校验（含注入字符）/ 恢复后与上游逐字节一致
 ./member-max.sh                                          # MEMBER_MAX（只能对一次性的空社区实例跑，会灌几百个假成员；EXPECT_MAX=50|unlimited|500，见脚本头）
 ./local-only.sh                                          # BOT_API_LOCAL_ONLY：直连放行、带反代头 403（含无令牌 / 错令牌也是 403 不是 401）
+./password.sh                                            # Bot 设置密码：校验 / 设置并登录 / 旧会话与旧口令作废 / 用户名冲突 / OW·VP·MA 不可 / 限流 / 日志与响应里没有口令
+./connections.sh                                         # 连接记录：进入语音时记下 IP 与客户端、去重、增量读取、资料卡权限、状态快照里没有 IP（实例需 CONNECTION_LOG=1、TRUST_PROXY=1，SFU 开着）
 ./group-shout.sh                                         # 组内喊话：只有 CA 及以上能喊（CA 只能喊自己所在的组）；说话态只给组内成员 / MA 及以上 / 说话者本人看（含 OBS 叠加页）；停止与降级后收回
 ./overlay-view.sh                                        # 悬浮窗 / 叠加页的名字渲染（纯函数，在一次性容器里跑镜像里的文件，不需要实例）：显示名已含角色名时不再重复接一段
 ./nodes.sh                                               # 多入口：SDP 候选地址按 Host 改写、EXTRA_ORIGINS（实例需带 SFU_PUBLIC_IPS / EXTRA_ORIGINS，见脚本头）
 ./forward-udp-docker.sh                                  # 在一次性容器里验证 deploy/node/forward-udp.sh（DNAT + SNAT、幂等、可移除）
 node udp-probe.mjs <站点 URL> --user … --pass … --expect-ip <节点 IP>   # 不用浏览器，端到端验证「玩家→节点→源站 SFU」的 UDP 链路
+e2e/profile-conn.sh                                      # 真浏览器：普通成员进语音 → 站长的资料卡里看得到「连接 IP · 客户端」，普通成员看不到（需 CONNECTION_LOG=1）
 e2e/groupshout.sh                                       # 真浏览器三人：同组跨频道收得到音频、同频道不在组的人收不到且界面上看不到谁在喊（见 tests/e2e/README.md）
 ```
 
 ## 跟进上游
 
-1. 三方合并比直接 `patch` 好用：基底 = 当前 `UPSTREAM` 镜像里的 7 个文件（`docker run --rm --entrypoint cat <镜像> /app/<文件>`），我方 = `overlay/`，对方 = 新版本镜像里的同名文件；对每个文件 `git merge-file -L ours -L base -L upstream overlay副本 基底 对方`，冲突处手工合并 `[fork]` 段（0.5.4 → 0.6.1 共 7 处，集中在 `core.mjs`、`integrations.mjs`、`rooms.mjs`）。
+1. 三方合并比直接 `patch` 好用：基底 = 当前 `UPSTREAM` 镜像里同名的文件（`docker run --rm --entrypoint cat <镜像> /app/<文件>`；`server/connections.mjs` 是新增文件，没有基底），我方 = `overlay/`，对方 = 新版本镜像里的同名文件；对每个文件 `git merge-file -L ours -L base -L upstream overlay副本 基底 对方`，冲突处手工合并 `[fork]` 段（0.5.4 → 0.6.1 共 7 处，集中在 `core.mjs`、`integrations.mjs`、`rooms.mjs`）。
 2. 更新 `Dockerfile` 里的 `UPSTREAM` digest 和 `overlay/` 下的文件，对新版本文件重新生成补丁（`diff -u`），并用 `patch -p1` 回放确认与 overlay 逐字节一致。
 3. 跑上面的测试脚本（含 `tests/e2e` 真浏览器），全绿再构建发布。
 
@@ -157,5 +167,6 @@ e2e/groupshout.sh                                       # 真浏览器三人：�
 
 - 三条频道规则没有网页界面，只能由 Bot（SeAT）设置；网页里改频道权限时不会动这些字段，但把频道「取消隐藏」会被拒绝（见 `err.hiddenNeedRole`）。
 - 「可见」组（`seeGroups`）与「进入」组（`allowedGroups`）对看得见该频道的人可见（与上游对可见频道的行为一致）；「看人数」组（`peekGroups`）只给本组成员看。
-- 同步来的账号没有本地密码，首次靠一次性激活链接登录，之后可自设用户名和密码（上游行为）；忘记密码没有官方恢复路径，外部系统可「删除 → 重新同步 → 新激活链接」。
-- 前端只动了几处：可见性 / 喊话判定（`model.js`，前后端共用）、悬浮窗与叠加页的名字渲染（`overlay-view.js`）、喊话菜单里的「权限组」入口（`app.js`）；其余界面以及 Windows 桌面壳等客户端的行为与上游一致。
+- 同步来的账号没有本地密码，首次靠一次性激活链接登录，之后可自设用户名和密码（上游行为）；外部系统也可以用 `POST /api/v1/members/password` 替成员设置（OW / VP / MA 除外）。OW / VP / MA 忘记密码只能靠邮件找回（要在站长面板里配好 SMTP 并开启「邮箱验证」）或由站长处理。
+- 连接记录里的 IP 是入口节点看到的客户端地址：经 VPN / 代理 / 共享出口（网吧、宿舍、手机热点）的人会得到出口地址，同一个 IP 上出现多个账号不等于同一个人；只覆盖「进入语音」的建连，只看不进语音的人没有记录。留存很短（内存 5000 条 + 一份轮转文件），要长期保留请由外部系统拉走。
+- 前端只动了几处：可见性 / 喊话判定（`model.js`，前后端共用）、悬浮窗与叠加页的名字渲染（`overlay-view.js`）、喊话菜单里的「权限组」入口与每次请求带上的 `X-RallyVox-Client` 请求头（`app.js`）、MA 及以上的成员资料卡里的连接信息栏（`app/dialogs.js`）；其余界面以及 Windows 桌面壳等客户端的行为与上游一致。
