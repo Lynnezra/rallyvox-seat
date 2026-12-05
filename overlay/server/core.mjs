@@ -1,6 +1,8 @@
 // 核心:配置与存储、在线态与推送、HTTP / 安全通用工具(各领域模块只依赖本文件、sfu.mjs 与 public/model.js)
+// [fork seat23] ROOM_LEVELS / ROOM_MAX:频道支持三级(默认 2 级不变)与频道数上限(默认 40 不变)。roomLevels 是全局值放进 sharedView / sharedFields(与 alertForward 同),第 3 级频道才存 path。
 // [fork] EVE_AVATAR=1：成员头像 = EVE 主角色的肖像（publicMember / accountView 里的 avatar 优先用 portrait.mjs 的 avatarId()，头像 URL 不含角色 id）
 // [fork] ALERT_FORWARD=1：作战通知「外推」改由 SeAT 转发。alertForward 是全局布尔,放进 sharedView / sharedFields(参考 emailVerify),alertView 剔除 external 不下发网页端
+// [fork seat24] LISTEN_MAX:频道「单向监听」的来源个数上限改成可配置(默认 3 与上游一致)。(AGPL-3.0 §5 修改声明)
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { membershipKeys, openStore } from '../store.mjs';
@@ -8,7 +10,7 @@ import { runOnlineBackup } from './backup.mjs';
 import { sendMail, smtpInfo } from './smtp.mjs';
 import { t, termFor } from '../public/i18n.js';
 import { activeSeconds, externalManagedBy, levelOf } from '../public/model.js';
-import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
+import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, hiddenIn, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
 import { avatarId, managed } from './portrait.mjs';
 
 export const host = process.env.HOST || '127.0.0.1';
@@ -30,6 +32,17 @@ export const trustProxy = process.env.TRUST_PROXY === '1';
 // 单机语音的承载以「同时在线」计(上游压测 300 人)。上限也是一道保险:令牌泄露 / 同步出 bug 时,账号不会无限增长
 const memberMaxRaw = String(process.env.MEMBER_MAX ?? '').trim().toLowerCase();
 export const memberMax = ['0', 'unlimited', 'infinite'].includes(memberMaxRaw) ? Infinity : Math.floor(Number(memberMaxRaw)) > 0 ? Math.floor(Number(memberMaxRaw)) : 500;
+// [fork] ROOM_LEVELS:频道最多几级,默认 2(与上游一致),只认 2 或 3,其它一律按 2。3 = 允许第三级(顶级 → 二级 → 三级,3 级就够)。
+// 第 1、2 级频道不存任何新字段(由 parent 推导),只有第 3 级存 path(见 model.js 的 roomPath),保证 ROOM_LEVELS=2 时存储与下发与上游逐字节一致
+const roomLevelsRaw = String(process.env.ROOM_LEVELS ?? '').trim();
+export const roomLevels = roomLevelsRaw === '3' ? 3 : 2;
+// [fork] ROOM_MAX:每个社区的频道数上限,默认 40(与上游一致);写法照抄 MEMBER_MAX:0 / unlimited / infinite = 不限,其它按正整数,非法按默认
+const roomMaxRaw = String(process.env.ROOM_MAX ?? '').trim().toLowerCase();
+export const roomMax = ['0', 'unlimited', 'infinite'].includes(roomMaxRaw) ? Infinity : Math.floor(Number(roomMaxRaw)) > 0 ? Math.floor(Number(roomMaxRaw)) : 40;
+// [fork] LISTEN_MAX:每个频道「单向监听」的来源个数上限,默认 3(与上游一致);写法照抄 MEMBER_MAX / ROOM_MAX:0 / unlimited / infinite = 不限,其它按正整数,非法按默认。
+// 只放大「谁听谁」的判定上限(canHear 里是数组 includes,上限放大不影响性能);每个听者同时最多收 SFU_SLOTS 路的上限不变
+const listenMaxRaw = String(process.env.LISTEN_MAX ?? '').trim().toLowerCase();
+export const listenMax = ['0', 'unlimited', 'infinite'].includes(listenMaxRaw) ? Infinity : Math.floor(Number(listenMaxRaw)) > 0 ? Math.floor(Number(listenMaxRaw)) : 3;
 // 强制所有语音走 TURN 中继,适合跨国或严格防火墙(站长面板可覆盖,见下方 turnConfig)
 const envRelayOnly = process.env.ICE_RELAY_ONLY === '1';
 // 同主域多频道切换(可选,默认关闭):几个实例部署在同一主域的不同子域名下时,前端据此写跨子域名的书签 Cookie(rv_guilds)。
@@ -139,7 +152,8 @@ export const guildView = g => ({ id: g.id, name: g.settings.name || defaultName,
   slug: g.settings.slug || '', standalone: Boolean(g.settings.slug && g.settings.standalone), ...afkConfig(g) });
 // 挂机自动移动:独立开关 afkEnabled(默认关),关掉时保留已选的挂机频道与超时(默认 30 分钟);挂机频道被删或改成隐藏(含上级隐藏)时按关闭处理
 export function afkConfig(g) {
-  const room = g.rooms.find(item => item.id === g.settings.afkRoomId && !item.hidden && !g.rooms.find(parent => parent.id === item.parent)?.hidden);
+  // 挂机频道被删或改成隐藏(含任一上级隐藏)时按关闭处理
+  const room = g.rooms.find(item => item.id === g.settings.afkRoomId && !hiddenIn(item, g.rooms));
   return { afkEnabled: Boolean(g.settings.afkEnabled && room), afkRoomId: room?.id || '', afkMinutes: g.settings.afkMinutes || 30 };
 }
 // EVE 插件配置(默认值 + 已保存的部分);clientSecret 绝不下发
@@ -527,7 +541,7 @@ export function publicMember(member) {
 
 function sharedView(g) {
   const guild = guildView(g);
-  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), alertForward: alertForwardEnabled, siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
+  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), alertForward: alertForwardEnabled, roomLevels, siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
 }
 // 推送用:某社区的共享视图 + 按 id 查表(不下发),一次推送内浏览同一社区的连接共用
 export function sharedLookup(g) {
@@ -566,7 +580,7 @@ function baseView(self, lookup) {
     if (!lookup.views.has(key)) {
       const members = shared.members.filter(member => member.room === roomId || member.id === self.id)
         .map(member => ({ ...member, groups: [], listening: [], scope: null, ...(talkRoom(member.talking) && talkRoom(member.talking) !== roomId && { talking: null }) }));
-      lookup.views.set(key, { key, rooms: rooms.filter(room => room.id === roomId).map(room => ({ ...room, parent: undefined, listenFrom: undefined })), members, groups: [] });
+      lookup.views.set(key, { key, rooms: rooms.filter(room => room.id === roomId).map(room => ({ ...room, parent: undefined, path: undefined, listenFrom: undefined })), members, groups: [] });
     }
     return lookup.views.get(key);
   }
@@ -637,7 +651,7 @@ export function logMeta(g, roomIds = [], groupIds = []) {
   const ids = [...new Set(roomIds.filter(Boolean))];
   const secret = ids.some(id => {
     const room = g.rooms.find(item => item.id === id);
-    return Boolean(room && (room.hidden || g.rooms.find(item => item.id === room.parent)?.hidden));
+    return Boolean(room && hiddenIn(room, g.rooms));
   }) || groupIds.some(id => isSecretGroup(id, g.rooms));
   return { ...(ids.length && { roomIds: ids }), ...(groupIds.length && { groupIds: [...new Set(groupIds)] }), ...(secret && { secret: true }) };
 }
@@ -742,13 +756,13 @@ export function altGroups(g) {
 // 快照:g 是正在浏览的社区。skip:推送时数据源没变的个人列表不再计算(调用方沿用上次的指纹)
 export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const { shared, publicById, ownById } = lookup;
-  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, alertForward: shared.alertForward, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
+  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, alertForward: shared.alertForward, roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
   const user = userById(id);
   // 临时访客本人的成员视图带上绑定的频道(共享规则据此只放行这 1 个频道)
   const self = ownById.get(id)?.temp ? { ...publicById.get(id), temp: ownById.get(id).temp } : publicById.get(id);
   const personal = { account: accountView(user), guilds: skip.guilds ? undefined : guildSummaries(id), voice: voiceOf(id, g?.id), superAdmin: Boolean(user?.superAdmin), canCreateGuild: canCreateGuild(user), now: Date.now() };
   // 不是该社区成员(一个社区都没加入,或在看还没加入的社区):只给公开资料与本人账号
-  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, alertForward: shared.alertForward, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
+  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, alertForward: shared.alertForward, roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
   const visibleRooms = skip.messages || new Set(shared.rooms.filter(room => canEnter(self, room, shared.guild, shared.rooms)).map(room => room.id));
   // 防间谍:本人看不到的频道与语音位置不下发
   const privacy = privacyView(self, lookup);
@@ -780,7 +794,7 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
 
 export const sharedLists = ['members', 'rooms'];
 export const personalLists = ['messages', 'alerts', 'invites', 'bans', 'logs', 'guilds'];
-export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', 'siteName', 'baseDomain', 'allowGuildSlug'];
+export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', 'roomLevels', 'siteName', 'baseDomain', 'allowGuildSlug'];
 export const personalFields = ['member', 'account', 'reads', 'webhooks', 'plugins', 'botTokens', 'altUserIds', 'voice', 'superAdmin', 'canCreateGuild'];
 // 存储层不可变更新:同一对象引用的序列化结果不变,按引用缓存,300 人时 notify() 不再重复序列化
 const jsonCache = new WeakMap();

@@ -1,4 +1,4 @@
-import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHear, canPeekRoom, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, readHubGuilds, roles } from './model.js';
+import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, readHubGuilds, roles, roomPath } from './model.js';
 import { activeSeconds, canUseNameColor, hoursToNext, levelIcons, nameColors } from './model.js';
 import { currentLanguage, t, termFor, translatePage } from './i18n.js';
 import { setupTerms, termPresets } from './i18n/html.js';
@@ -151,6 +151,8 @@ function members() { return state.members || demoMembers(); }
 //   还没登录（state.member 为空，成员列表是演示数据）时没有「别人」可言，不隐藏——也避免后面拿空的 self 去调 canPeekRoom。
 const hidesRoom = member => Boolean(state.member) && member.id !== state.member.id;
 function roomName(id) { return rooms().find(room => room.id === id)?.name || ''; }
+// [fork seat23] 完整路径标签:祖先名按顺序用「 / 」连起来再加本频道名(顶级只显示自己名),三级时能看出「联盟 / 军团 / 会议室」
+const roomLabel = room => room ? [...roomPath(room).map(roomName).filter(Boolean), room.name].join(' / ') : '';
 function groupName(id) { return (state.groups || []).find(group => group.id === id)?.name || id; }
 const roomOf = member => rooms().find(room => room.id === member?.room);
 const canMoveMember = member => member.room && canModerate(state.member, member, roomOf(member));
@@ -600,7 +602,7 @@ function render() {
   }
   $('#channel-add').toggleAttribute('hidden', !self || !(canShout(self.role) || self.role === 'ca'));
   const mode = current.mode && current.mode !== 'free' ? modes[current.mode] : null;
-  const parent = current.parent ? roomName(current.parent) : tr('app.room.subchannel');
+  const parent = current.parent ? roomLabel(rooms().find(item => item.id === current.parent)) : tr('app.room.subchannel');
   const subtitle = current.num ? tr('app.room.subtitle', { number: current.num, parent }) : parent;
   const gear = self && manages(self, current) ? `<button class="ghost-icon" type="button" data-room-settings title="${tr('app.room.settings')}" aria-label="${tr('app.room.settings')}">${icon('gear')}</button>` : '';
   const thumb = current.image ? `<span class="room-thumb"><img src="/files/${esc(current.image)}" alt=""></span>` : icon('speaker');
@@ -2224,11 +2226,11 @@ function openRoomMenu(id, x, y) {
     for (const [mode, { name }] of Object.entries(modes)) {
       items.push({ action: `room-mode-${mode}`, label: tr(name), checked: mode === (room.mode || 'free') });
     }
-    if (!room.parent) items.push({ action: 'room-add', label: tr('app.room.addSubchannel'), icon: 'plus' });
+    if (canHaveChildren(room, state.roomLevels)) items.push({ action: 'room-add', label: tr('app.room.addSubchannel'), icon: 'plus' });
   }
   const reception = rooms().find(item => item.id === state.guild.reception);
   if (isGlobal(self?.role) && room.id !== reception.id) items.push({ action: 'room-reception', label: tr('app.room.setReception') });
-  if (self && canDeleteRoom(self, room, rooms().find(item => item.id === room.parent), room.id === reception.id || room.id === reception.parent)) {
+  if (self && canDeleteRoom(self, room, rooms().find(item => item.id === room.parent), room.id === reception.id || roomPath(reception).includes(room.id))) {
     items.push({ action: 'room-delete', label: tr('app.room.delete'), icon: 'out', danger: true });
   }
   showMenu(id, `<strong>${esc(room.name)}</strong> #${room.num || ''}`, items, x, y);
@@ -2653,7 +2655,7 @@ $('#context-menu').onclick = async event => {
   if (!member) return;
   if (action === 'move') {
     const items = rooms().filter(room => moveTarget(member, room)).map(room => {
-      const label = esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name);
+      const label = esc(roomLabel(room));
       return { action: `move-${room.id}`, label: `<span class="truncate" title="${label}">${label}</span>` };
     });
     return showMenu(id, tr('app.member.moveTitle', { name: esc(member.name) }), items, event.clientX, event.clientY);
@@ -2706,7 +2708,7 @@ const onAction = async event => {
   if (action === 'target') {
     return dropMenu(event.target.closest('button'), tr('app.voice.targetMenu'), shoutTargets(state.member).map(id => {
       const room = rooms().find(item => item.id === id);
-      const name = esc(room?.parent ? `${roomName(room.parent)} / ${room.name}` : targetName(id));
+      const name = esc(room ? roomLabel(room) : targetName(id));
       return { action: `pick-target-${id}`, label: `<span class="truncate" title="${name}">${name}</span>`, checked: id === target };
     }));
   }

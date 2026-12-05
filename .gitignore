@@ -1,0 +1,4 @@
+upstream/
+upstream-*/
+overlay-next/
+*.log

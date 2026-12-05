@@ -1,12 +1,15 @@
 // 外部集成:社区设置中心的「游戏集成」(游戏插件清单与 EVE 配置面板)与外部接口令牌、账号与安全里的 EVE 角色、SSO 跳回提示
 // [fork] 在上游 v0.6.1 基础上把新令牌权限 members:admin 加进令牌表单的权限清单（AGPL-3.0 §5 修改声明）
-import { roles } from '../model.js';
+// [fork seat23] ROOM_LEVELS=3：EVE 规则里的 CA 作用范围改为列出 canHaveChildren 的频道，默认 scope 仍取第一个顶级频道
+import { canHaveChildren, roles, roomPath } from '../model.js';
 import { setHtml } from '../overlay-view.js';
 
 export function initIntegrations(ctx) {
   const {
-    $, esc, tr, api, notify, rooms, setText, copyText, bindForm, eveRow,
+    $, esc, tr, api, notify, rooms, roomName, setText, copyText, bindForm, eveRow,
   } = ctx;
+  // [fork seat23] 完整路径标签:祖先名按顺序用「 / 」连起来再加本频道名(顶级只显示自己名)
+  const roomLabel = room => room ? [...roomPath(room).map(roomName).filter(Boolean), room.name].join(' / ') : '';
 
   // 账号与安全:本人绑定的 EVE 角色,可设为主角色、解绑、添加小号
   function renderAccountEve() {
@@ -115,11 +118,11 @@ export function initIntegrations(ctx) {
     const mine = $('#eve-mine');
     setText(mine, tr(mode === 'corp' ? 'app.eve.myCorp' : 'app.eve.myAlliance'));
     mine.disabled = !main || (mode === 'alliance' && !main.allianceId);
-    const tops = rooms().filter(room => !room.parent);
+    const tops = rooms().filter(room => canHaveChildren(room, ctx.state.roomLevels));
     setHtml($('#eve-rule-list'), eveDraft.rules.length ? eveDraft.rules.map((rule, index) => `<div class="eve-item${rule.role === 'ca' ? ' scoped' : ''}">
     <span class="truncate" title="${esc(rule.name)}">${esc(`${tr(rule.type === 'corp' ? 'ui.eveCorp' : 'ui.eveAlliance')} · [${rule.ticker}] ${rule.name}`)}</span>
     <select data-rule-role="${index}" aria-label="${tr('app.eve.ruleRole')}">${roleOptions([...eveRoles, 'ca'], rule.role)}</select>
-    ${rule.role === 'ca' ? `<select data-rule-scope="${index}" aria-label="${tr('app.eve.ruleScope')}">${tops.map(room => `<option value="${esc(room.id)}"${room.id === rule.scope ? ' selected' : ''}>${esc(room.name)}</option>`).join('')}</select>` : ''}
+    ${rule.role === 'ca' ? `<select data-rule-scope="${index}" aria-label="${tr('app.eve.ruleScope')}">${tops.map(room => `<option value="${esc(room.id)}"${room.id === rule.scope ? ' selected' : ''}>${esc(roomLabel(room))}</option>`).join('')}</select>` : ''}
     <button class="ghost-icon" type="button" data-rule-remove="${index}" title="${tr('app.eve.remove')}" aria-label="${tr('app.eve.remove')}"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>`).join('') : `<p class="empty">${tr('app.eve.noRules')}</p>`);
     const sample = main || { corpTicker: 'CORP', name: 'PilotName' };
     setText($('#eve-preview'), form.elements.syncNickname.checked ? tr('app.eve.preview', { name: `[${sample.corpTicker}] ${sample.name}` }) : '');

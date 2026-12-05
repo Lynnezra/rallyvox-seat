@@ -1,3 +1,7 @@
 tests
 .git
 *.md
+deploy
+patches
+scripts
+upstream/.git

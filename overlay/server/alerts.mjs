@@ -1,9 +1,10 @@
 // 作战通知:发布、响应、催促 / 结束、到点提醒,以及六平台官方群机器人外推
 // [fork] ALERT_FORWARD=1:作战通知「外推」改由 SeAT 转发——勾了外推的通知在对象上记 external:true 供 SeAT 插件拉取,
 //   原有的 webhook 外推照旧(两条路可以同时存在)。其余情况通知对象与上游逐字节一致(AGPL-3.0 §5 修改声明)。
+// [fork seat23] ROOM_LEVELS=3:按频道发作战通知连带该频道的全部下级(任意深度,仍须 may(kid))。
 import { randomUUID } from 'node:crypto';
 import { t } from '../public/i18n.js';
-import { canSeeRoom, isGlobal, manages, roles } from '../public/model.js';
+import { canSeeRoom, isGlobal, manages, roles, roomPath } from '../public/model.js';
 import { alertCounts, alertForwardEnabled, alertFull, alertView, alertVisible, data, event, flushNotify, guarded, guildData, guildLang, guildView, guildZone, limitMember, notify, origin, persist, persistGuild, presence, registerLimiter, reject, reply, sent, streams, tell, termParams, text, withLog } from './core.mjs';
 
 // ===== 作战通知 =====
@@ -105,8 +106,8 @@ export function publishAlert(g, actor, input, global, base) {
   } else if (type === 'rooms') {
     const chosen = picked('rooms').map(id => g.rooms.find(item => item.id === id));
     if (!chosen.length || chosen.some(item => !item || !may(item))) reject(403, 'err.alertRoom');
-    // 按频道 = 发布时在这些频道(含子频道)里的在线成员
-    const inside = new Set(chosen.flatMap(item => [item.id, ...g.rooms.filter(kid => kid.parent === item.id && may(kid)).map(kid => kid.id)]));
+    // 按频道 = 发布时在这些频道(含全部下级,任意深度,仍须 may(kid))里的在线成员
+    const inside = new Set(chosen.flatMap(item => g.rooms.filter(kid => (kid.id === item.id || roomPath(kid).includes(item.id)) && may(kid)).map(kid => kid.id)));
     scope = { type, rooms: chosen.map(item => item.id) };
     targets = g.members.filter(member => inside.has(presence.get(member.id)?.room));
   } else reject(type === 'all' || type === 'roles' ? 403 : 400, type === 'all' || type === 'roles' ? 'err.alertPublish' : 'err.alertScope');

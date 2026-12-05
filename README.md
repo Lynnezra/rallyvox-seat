@@ -1,7 +1,7 @@
 # rallyvox-seat
 
 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 加一组小补丁，让 **SeAT（或任何外部系统）成为语音权限的唯一权威**。
-RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改 / 新增的 17 个覆盖源文件、构建/部署套件和测试脚本。
+RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`）；本仓库只含修改 / 新增的 17 个覆盖源文件、构建/部署套件和测试脚本；构建时从上游源码自编，不再基于官方镜像。
 *English: RallyVox v0.6.1 plus a small overlay patch set that makes an external system (SeAT) the single authority for membership, display names, permission groups, roles and channel visibility — with group shout, password setting from the external system, a voice-connection log (IP and client), multi-entry deployment and overlay fixes on top. Every switch defaults to off (= upstream behavior). AGPL-3.0-only.*
 
 ## 与上游 RallyVox 的不同
@@ -25,6 +25,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 - **连接记录（IP 与客户端）**：成员进入语音时记下 IP 与客户端（浏览器 / 桌面客户端、系统）。外部系统（审计权限）可增量拉取，MA 及以上在成员资料卡里能看到；默认关闭，开启后只留在服务端的内存与一个可轮转的文件里，不进数据库、不进下发给成员的状态快照。
 - **EVE 主角色肖像当头像（`EVE_AVATAR=1`）**：SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由 RallyVox 服务端拉取并缓存、同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id；手工账号 / 没有 EVE 身份的账号不受影响。
 - **作战通知外推改由 SeAT 转发（`ALERT_FORWARD=1`）**：勾了「外推」的通知不再（也不只）直接推到各平台群机器人，而是被记下来，由 SeAT 插件定时拉取并经 QQ 机器人转发到 QQ 群。RallyVox 自己不直连 QQ；原有的 webhook 外推照旧，两条路可以同时存在。
+- **三级频道（`ROOM_LEVELS=3`）与频道数上限（`ROOM_MAX`）**：频道从两级放宽到三级（联盟 → 各军团 → 各军团的会议室 / 集结），CA 管自己 scope 及其全部下级；连带删除 / 隐藏 / 喊话 / 禁言都按任意深度。名称唯一性放宽为「同一上级之下不重名」。频道数上限从写死的 40 改成可配。详见下文「三级频道」。
 - **多入口、源站不暴露**：语音源站只绑隧道地址，玩家经多个入口节点进来；服务端按玩家访问的入口主机名改写语音候选地址。Bot API 只收内网直连（带公网反代头一律拒绝，连令牌有没有效都探测不出）。配套的部署套件见 `deploy/`。
 - **AGPL §13 源码入口**：`/source` 跳到修改版源码。
 - 顺手修了上游的一个小 bug：只设了权限组、没设最低身份的频道，无权者尝试进入时会 500。
@@ -67,6 +68,9 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `MEMBER_MAX=<n>` | 每个社区的成员数上限（不含临时访客）。上游把 500 写死在注册、邀请加入、EVE 登录、Bot 同步 6 处判断里；不设 = 500（与上游一致），正整数 = 该上限，`0`（或 `unlimited`）= 不设上限。上限也是一道保险：令牌泄露 / 同步出 bug 时账号不会无限增长。到顶后新增被拒（409 `err.memberLimit`），已有成员的更新不受影响。容量参考见下文「容量」 |
 | `EVE_AVATAR=1` | SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由服务端拉取并缓存、经 `/files/eve-…` 同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id，主角色换了 URL 就变、浏览器缓存自然失效。默认关闭 = 与上游一致（头像仍是自己上传的普通文件）；手工账号 / 无 EVE 身份的账号不受影响。详情见下文「EVE 主角色肖像当头像」 |
 | `ALERT_FORWARD=1` | 作战通知「外推」改由 SeAT 转发：勾了外推的通知被记下来（通知对象多一个可选字段 `external:true`），SeAT 插件经 `GET /api/v1/alerts` 拉取后转发到 QQ 群。原有 webhook 外推照旧（两条路可同时存在）。默认关闭 = 与上游逐字节一致。详情见下文「作战通知外推改由 SeAT 转发」 |
+| `ROOM_LEVELS=<n>` | 频道最多几级，默认 `2`（与上游一致），只认 `2` 或 `3`，其它一律按 `2`。`3` = 允许第三级（顶级 → 二级 → 三级，3 级就够）。第 1、2 级频道**不存任何新字段**（由 `parent` 推导），只有第 3 级存 `path`，所以 `ROOM_LEVELS=2` 时存储与下发和上游逐字节一致。`GET /api/v1/meta` 与 `/api/state` 多出数字字段 `roomLevels`。详见下文「三级频道」 |
+| `ROOM_MAX=<n>` | 每个社区的频道数上限，默认 `40`（与上游一致）。写法同 `MEMBER_MAX`：`0` / `unlimited` / `infinite` = 不限，其它按正整数，非法按默认 40。到顶后新建被拒（409 `err.roomLimit`），报错文案不变 |
+| `LISTEN_MAX=<n>` | 每个频道「单向监听」（`room.listenFrom`）的来源频道数上限，默认 `3`（与上游一致）。写法同 `MEMBER_MAX` / `ROOM_MAX`：`0` / `unlimited` / `infinite` = 不限，其它按正整数，非法按默认 3。只放大「谁听谁」的判定上限（`canHear` 里是数组 `includes`，上限放大不影响性能）；每个听者同时最多收 `SFU_SLOTS` 路的上限不变。到顶后 `/api/room-settings` 设来源被拒（400 `err.listenLimit`）；**个人旁听上限仍是 2**（409 `err.listenLimit` 的旁听部分不变）。设了非默认值时 `/i18n.js` 末尾追加 `err.listenLimit` / `app.room.listenFrom` 的文案覆盖，默认 3 时与上游逐字节一致。详见下文「频道单向监听上限」 |
 | `POST /api/v1/role-names` | 身份显示名（`members:write`）：`{"names":{"owner":"CEO","vp":"总监","ma":"指挥","ca":"FC","ca2":"管理"}}` 把 OW / VP / MA / CA / CA2 / 会员 / 嘉宾 / 游客 显示成自己的叫法；只改给出的身份，空字符串 / `null` = 恢复默认名（或回落到 SeAT 小队名，由外部系统决定）。名字最长 20 字，不能含尖括号、引号、`&`、反引号和控制字符（防止注入前端字典），生效后不能重名（含另一身份正在用的默认名）。只改显示，不改权限。`GET /api/v1/meta` 多出 `roleNames`。实现：服务端在 `/i18n.js` 末尾追加一句 `Object.assign(zh / en, …)`，不改客户端代码；没设置时与上游逐字节一致；浏览器刷新后可见。名字会出现在**公开**的 `/i18n.js` 里；按请求域名对应的社区（没有则默认社区）取名字，多社区实例不适用 |
 | 悬浮窗 / OBS 叠加页的名字 | 同步来的显示名已含角色名（如「军团-昵称丨角色名」）时，叠加页只显示这一个名字，不再接「/ [缩写] 角色名」——那一段是重复内容，会把一行撑得很长（`.ov-row` 是 `max-content`），浮窗里冒出横向滚动条。昵称不含角色名时仍是上游的「[缩写] 角色名 / 昵称」。另给浮窗加一小段布局补丁（单列 `minmax(0,1fr)` + 行 `border-box`）：名字再长也只会显示省略号，不会撑出横向滚动条（真浏览器对比过：上游窗口一窄就会出，补丁后不会；内容不变的行与上游外观一致）。无开关，纯前端（`overlay-view.js`），主界面不变 |
 | `GET /api/v1/voice-logs?since=<ms>&limit=` | 语音进出日志（`audit:read`），旧→新，便于增量归档。库里只留 30 天 / 每社区 5000 条，须及时拉走 |
@@ -149,6 +153,31 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 - **谁看得到谁在喊**：说话态（谁在对哪个组喊话）只下发给「持有该组的成员、MA 及以上、说话者本人」；其他人——包括 OBS 叠加页——看到的是没在说话，既看不到谁在喊，也看不到喊给哪个组。声音本来就只发给组内成员。
 - 组内喊话不改变频道、不落文本消息；被移出组或被降到 CA 以下时，服务端立即清掉正在进行的组喊话。
 
+## 三级频道（`ROOM_LEVELS=3`）
+
+上游频道只有两级：顶级频道 + 二级子频道（`room.parent` 指向顶级）。用户要「联盟 → 各家军团 → 各军团的会议室 / 集结」三层。`ROOM_LEVELS=3` 允许第三级，**3 级就够，不允许更深**；默认 `2` 时行为与上游完全一致。
+
+- **层级定义**：第 1 级 = 顶级（无 `parent`），第 2 级 = 直接子频道（`parent` 指向顶级），第 3 级 = 孙频道（`parent` 指向二级）。层级由 `parent` 链推导，不新增数据库结构。
+- **`path` 的存储规则**：第 3 级频道才存 `path`（`[顶级 id, 上级 id]`，不含自己）；第 1、2 级**不存任何新字段**（由 `parent` 推导）。所以 `ROOM_LEVELS=2` 时存储与下发和上游逐字节一致。创建时 `path = [...roomPath(parent), parent.id]`，只有 `path.length > 1` 才写进对象；没有「移动频道」功能，`path` 创建后不会过期。
+- **管理范围**：OW / VP / MA 管全部（不变）。CA 管「自己 scope 的频道」及其下面所有层级（`room.id === scope || roomPath(room).includes(scope)`）；CA2 只管 scope 那一个频道（不变）。CA 的 scope 须还能再挂子频道（两级时 = 顶级，三级时第 1、2 级都行），CA2 的 scope 须有 `parent`（第 2 或第 3 级）。
+- **连带删除**：删除一个频道会连带删除它的全部下级（任意深度）；挂在这些频道上的 scoped 角色（CA / CA2）降级为成员、`mutedIn` 里对这些频道的禁言清掉、别的频道的 `listenFrom` 摘掉、临时访客链接吊销、频道里的人移回接待频道。接待频道（或它的任一上级）不可删。
+- **隐藏 / 访问权限变化后移人**：隐藏一个频道时，它的全部下级里已无权留下的人一并移回接待频道；接待频道的任一上级都不能被设限制或隐藏；设置接待 / 挂机频道时，「任一上级隐藏」也算隐藏（`hiddenIn`）。
+- **喊话**：分层喊话 `branch:<频道 id>` 的目标可以是任一**有下级**的频道（不再要求顶级）；收听者所在频道在 `branch` 这一支里（含任意下级）就能听到。
+- **禁言继承**：`mutedIn` 里含本频道或任一上级，即视为被禁言。
+- **名称唯一性放宽**：频道名改为「同一上级之下不重名」——顶级频道之间不重名，不同上级下可以有同名频道（每家军团下都能有自己的「会议室」「集结」）。这条**不依赖开关**，默认环境下也生效。
+- **`ROOM_MAX`**：每个社区的频道数上限，默认 40（与上游一致），`0` / `unlimited` / `infinite` = 不限。
+- **回滚注意**：建了第三级频道之后，退回不认识 `path` 的旧版本前，**要先删掉第三级**——旧代码删上级只会连带删直接子频道，删不掉孙级，会留下孤儿频道。
+
+## 频道单向监听上限（`LISTEN_MAX`）
+
+上游把「频道级单向监听」（`room.listenFrom`）的来源个数写死为 3。`LISTEN_MAX` 把它改成可配置，默认 `3`（与上游完全一致），`0` / `unlimited` / `infinite` = 不限。
+
+- **语义**：频道监听是**单向**的——设了「A 监听 B」后，A 里的人听得到 B 里的人说话，反过来听不到；**只认一跳、不传递**——C 监听 B、B 监听 A 时，A 里的人说话 C 也听不到（C 只听得到 B 里的话）。要让两个频道「互相监听」，必须**两边各设一次**（A 监听 B、B 监听 A）。
+- **个人旁听上限仍是 2**（`/api/listen`、`member.listening`、`listening.length >= 2` → 409 `err.listenLimit`），本开关不改变它。
+- **取值**：`0` / `unlimited` / `infinite` = 不限；其它按正整数；非法值按默认 3（写法照抄 `MEMBER_MAX` / `ROOM_MAX`）。只放大「谁听谁」的判定上限（`canHear` 里是数组 `includes`，上限放大不影响性能）；每个听者同时最多收 `SFU_SLOTS` 路的限制不变。
+- **界面文案**：设了非默认值（`listenMax !== 3`）时，`/i18n.js` 末尾追加 `err.listenLimit` 与 `app.room.listenFrom` 的覆盖（沿用上游标点：中文半角逗号 / 括号；不限时去掉数字、措辞换成「不限 / any number」）；默认 3 时输出与上游逐字节一致。
+- **校验顺序不变**：`/api/room-settings` 里仍是「上限 → SFU → 权限」，所以没开语音转发（SFU）时设来源会得到 409 `err.listenNeedSfu`（而不是 400 `err.listenLimit`）。
+
 ## EVE 主角色肖像当头像（`EVE_AVATAR=1`）
 
 SeAT 同步来的账号，头像 = 该账号 **EVE 主角色**的肖像，和 Mumble 保持一致。Mumble 那边是桥接进程自己去 `https://images.evetech.net/characters/{角色id}/portrait` 拉图并缓存 1 小时当 Mumble 头像；RallyVox 这边照同样思路，但**由 RallyVox 服务端拉取并缓存、同源提供**，浏览器不直连 EVE 图片服务（玩家多在国内直连不稳，也不想让每个玩家的 IP 都去连 CCP 的 CDN）。**SeAT 插件不用改**——同步时已经把全部 EVE 角色放进 `identities`（`{provider:'eve', id:'<角色id>', name, corpTicker, …, main:true|false}`），`main:true` 的就是主角色。
@@ -197,10 +226,15 @@ SeAT 插件 `seat-rallyvox-system` 每约 30 秒用上面的接口取一次新�
 
 ## 构建与运行
 
+先取上游源码（按 `UPSTREAM` 里的 tag + commit 钉死、校验），再构建：
+
 ```sh
-docker build -t rallyvox-seat:0.6.1-seat22 .        # 在上游镜像（digest 钉住）上覆盖 overlay/，无编译步骤
+scripts/fetch-upstream.sh                              # 拉取并校验上游源码到 upstream/（防 tag 被移动）
+docker build -t rallyvox-seat:0.6.1-seat25 .           # 从 upstream/ 源码自编 SFU、再叠 overlay/ 装配 /app
 ```
-其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat22`，并在 `.env` 里加：
+
+SFU 由 `Cargo.lock --locked` 编译，基础镜像按摘要钉死；实测编出的 `rallyvox-sfu` 与官方镜像里的逐字节相同（v0.6.1 的 sha256 见 `/work/in/NOTES.txt`，换版本后要重新核对）。
+其余部署照上游文档，把镜像换成 `rallyvox-seat:0.6.1-seat25`，并在 `.env` 里加：
 ```ini
 BOT_REMOVE_PROTECTED=1
 BOT_DELETE_ORPHAN=1
@@ -213,6 +247,9 @@ CONNECTION_LOG=1       # 记录进入语音时的 IP 与客户端（默认关）
 # EXTERNAL_PASSWORD_ONLY=1  # 有外部身份的账号只能由 SeAT 改用户名/密码/邮箱（默认关）
 # MEMBER_MAX=500        # 成员数上限：不设 = 500；0 = 不限
 # ALERT_FORWARD=1       # 作战通知「外推」改由 SeAT 转发（默认关；勾了外推的通知记下来给 SeAT 拉取转发到 QQ 群）
+# ROOM_LEVELS=3         # 频道最多几级：不设 = 2（两级）；3 = 允许第三级（顶级 → 二级 → 三级）
+# ROOM_MAX=60           # 每个社区的频道数上限：不设 = 40；0 = 不限
+# LISTEN_MAX=6          # 频道「单向监听」来源数上限：不设 = 3；0 = 不限
 SOURCE_URL=https://github.com/<你的账号>/rallyvox-seat
 ```
 
@@ -237,6 +274,16 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./eve-avatar.sh                                          # EVE_AVATAR=1：avatar = eve-<账号id>-<10hex> 且不含角色 id、两个观看者成员列表一致、/files/eve-… 拉图与缓存（新鲜期/304/失败冷却/旧图兜底）、换主角色、上传头像被拒、非纯数字角色 id 不受管、手工账号不受影响、错误 <v> 与不存在账号（需 node 起假图片服务）
 ./alert-forward-off.sh                                   # ALERT_FORWARD 关闭（默认）：meta.alertForward=false、GET /api/v1/alerts 返回 enabled:false 空列表、external:true 的通知照常发布但不记 external、网页端视图无 external
 ./alert-forward.sh                                       # ALERT_FORWARD=1：meta/state 的 alertForward=true（全局字段）、只拉 external 的通知（按 at 从旧到新、字段齐全）、since/limit 过滤与校验（limit=0/since=abc → 400 err.params）、无 ops:read → 403 err.botScope、网页端视图无 external、站长网页发布也记、无 MA 权限发 external 仍 403 err.alertExternal
+./room-levels-off.sh                                      # ROOM_LEVELS/ROOM_MAX 关闭（默认）：meta/state roomLevels=2、二级下再建 → 400 err.parentRoom、CA scope=二级 → 400 err.caScope、CA2 scope=顶级 → 400 err.ca2Scope、名称唯一性放宽（不同上级同名成功 / 同上级重名 409 / 顶级重名 409）、ROOM_MAX=40 到顶
+./room-levels.sh                                          # ROOM_LEVELS=3 ROOM_MAX=60：三级链（path 只在第三级、三级之下不能再建）、CA 管 scope 及全部下级 / CA2 三级 scope / Bot 同步校验、连带删除（移人 + scoped 角色降级）、隐藏连带、接待频道在三级时的限制、按频道发通知连带三级、名称唯一性、ROOM_MAX=60
+./room-levels-model.sh                                    # 频道层级纯函数单测（roomPath / roomDepth / canHaveChildren / inBranch / hiddenIn / manages / canDeleteRoom / isMutedIn / canShoutTo / canHear；沙箱无 SFU，语音纯函数用它覆盖）
+./room-levels-max0.sh                                     # ROOM_MAX=0（不限）：超过默认 40 上限后仍能建频道（建到 45 个都成功）
+./listen-max-off.sh                                        # LISTEN_MAX 不设（默认 3）：设 4 个来源 → 400 err.listenLimit、设 3 个 → 409 err.listenNeedSfu；/i18n.js 不追加覆盖、基础文案仍是「最多 3 个 / up to 3」
+./listen-max.sh                                            # LISTEN_MAX=6 ROOM_MAX=60：设 6 个来源 → 409 err.listenNeedSfu、7 个 → 400 err.listenLimit；/i18n.js 覆盖文案数字是 6
+./listen-max-unlimited.sh                                  # LISTEN_MAX=0 ROOM_MAX=60：设 20 个来源 → 409 err.listenNeedSfu（不是 400）；/i18n.js 覆盖文案是「不限」版本
+./listen-max-invalid.sh                                    # LISTEN_MAX=abc / -1 / 1.5（各用 dev-run.sh --env 跑一遍）→ 设 4 个来源仍 400 err.listenLimit
+./listen-max-sfu.sh                                        # 【需要带 SFU 的实例】频道单向监听真实语音路由：设 5 个来源读回 listenFrom、单向（来源说话监听频道听得到 / 反过来听不到）、互相监听（各设一次）、只认一跳不传递、删来源频道自动摘掉
+./branch-shout-sfu.sh                                  # 【需要带 SFU 的实例，ROOM_LEVELS=3】三级里分层喊话的真实语音路由：建三级树，站长 / 顶级 CA / 军团 CA 分别对 branch:<频道> 喊话，用 SSE 的 voice-slots 核对谁收得到（整棵树含三级、不越界、权限边界、喊话中换频道、删上级连带删三级）
 ./connections.sh                                         # 连接记录：进入语音时记下 IP 与客户端、去重、增量读取、资料卡权限、状态快照里没有 IP（实例需 CONNECTION_LOG=1、TRUST_PROXY=1，SFU 开着）
 ./group-shout.sh                                         # 组内喊话：只有 CA 及以上能喊（CA 只能喊自己所在的组）；说话态只给组内成员 / MA 及以上 / 说话者本人看（含 OBS 叠加页）；停止与降级后收回
 ./overlay-view.sh                                        # 悬浮窗 / 叠加页的名字渲染（纯函数，在一次性容器里跑镜像里的文件，不需要实例）：显示名已含角色名时不再重复接一段
@@ -249,13 +296,17 @@ e2e/account-form.sh                                     # 真浏览器：「账�
 e2e/same-room.sh                                        # 真浏览器两人：同频道才有的功能（进出提示音、触屏资料卡音量条）照常，别人的频道不显示、不因谁先连上而泄露（RV_FIRST=A|B、RV_TOUCH=1 各跑一遍）
 e2e/eve-avatar.sh                                       # 真浏览器：EVE 主角色肖像当头像（成员面板 A/B 头像 <img> 以 /files/eve- 开头且真的加载、C 是首字母占位；B 的编辑资料隐藏更换头像按钮并显示 SeAT 同步提示、C 的按钮可见；全程无页面错误）
 e2e/alert-forward-ui.sh                                 # 真浏览器：作战通知「外推」勾选框的可见性（ALERT_FORWARD=1 时可见、不设时不可见；实例没有任何 webhook）、勾上发布后 GET /api/v1/alerts 里出现它；全程无页面错误（脚本自己用 dev-instance.sh 起两个一次性实例）
+e2e/room-levels.sh                                      # 真浏览器：三级频道（ROOM_LEVELS=3）——右键顶级/二级「添加子频道」、三级没有；三级缩进比二级大 16px；「新建频道」上级下拉没有三级；喊话目标有「含子频道」；两个军团下各建同名「会议室」；默认两级实例二级右键没有「添加子频道」（脚本自己用 dev-instance.sh 起两个一次性实例）
 ```
 
 ## 跟进上游
 
-1. 三方合并比直接 `patch` 好用：基底 = 当前 `UPSTREAM` 镜像里同名的文件（`docker run --rm --entrypoint cat <镜像> /app/<文件>`；`server/connections.mjs` 是新增文件，没有基底），我方 = `overlay/`，对方 = 新版本镜像里的同名文件；对每个文件 `git merge-file -L ours -L base -L upstream overlay副本 基底 对方`，冲突处手工合并 `[fork]` 段（0.5.4 → 0.6.1 共 7 处，集中在 `core.mjs`、`integrations.mjs`、`rooms.mjs`）。
-2. 更新 `Dockerfile` 里的 `UPSTREAM` digest 和 `overlay/` 下的文件，对新版本文件重新生成补丁（`diff -u`），并用 `patch -p1` 回放确认与 overlay 逐字节一致。
-3. 跑上面的测试脚本（含 `tests/e2e` 真浏览器），全绿再构建发布。
+1. 改 `UPSTREAM`（tag + 完整 commit，钉死到新版本）。
+2. 取新旧两份源码：`scripts/fetch-upstream.sh <旧 tag> <旧 commit> upstream-old`、`scripts/fetch-upstream.sh <新 tag> <新 commit> upstream-new`。
+3. `scripts/rebase-overlay.sh upstream-old upstream-new overlay-next`：对每个 overlay 文件做三方合并（`git merge-file`），冲突处手工合并 `[fork]` 段；看总冲突数，把 `overlay-next/` 里满意的结果替换进 `overlay/`（旧文件可保留、自行比对）。
+4. 重新生成补丁（`diff -u`）并用 `patch -p1` 回放核对，确认与 `overlay/` 逐字节一致。
+5. 跑全套测试（`tests/dev-run.sh` + `tests/e2e` 真浏览器），全绿再构建。
+6. 构建后 `scripts/compare-images.sh <旧镜像> <新镜像>` 核对 /app 内容与权限、SFU 字节与 `.Config` 是否一致。
 
 ## 容量（实测参考）
 

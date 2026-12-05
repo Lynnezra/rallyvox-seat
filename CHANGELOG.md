@@ -2,6 +2,30 @@
 
 本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.6.1 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
 
+## 2026-12-06 — `0.6.1-seat25`（改为从上游源码自编，不再基于官方镜像）
+
+- 功能与 seat24 完全相同，不改任何运行行为（开关、接口、SFU、前端都不变）。
+- 构建方式变化：不再 `FROM` 官方应用镜像，改为从上游源码（tag + commit 钉死，见 `UPSTREAM`）自己编译 SFU（`Cargo.lock --locked`）、自己装配 `/app`；rust / node 基础镜像仍按摘要钉死。
+- 编出的 `rallyvox-sfu` 与官方镜像里的逐字节相同；17 个覆盖文件叠上去后 `/app` 内容与旧镜像一致，覆盖文件权限变 444（与上游 `chmod -R a-w /app` 一致）。
+- 新脚本：`scripts/fetch-upstream.sh`（取源码并核对 commit）、`scripts/rebase-overlay.sh`（跟进新版本时三方合并 overlay）、`scripts/compare-images.sh`（比对两个镜像的 /app、SFU 与 Config）。
+- 换版本流程见 README「跟进上游」。
+
+## 2026-12-05 — `0.6.1-seat24`（频道「单向监听」来源个数上限可配置，新开关 `LISTEN_MAX`；含 seat23 的三级频道）
+
+- 新：`LISTEN_MAX`（每个频道「单向监听」的来源个数上限，默认 `3` = 与上游一致；`0` / `unlimited` / `infinite` = 不限，其它按正整数，非法按默认；写法同 `MEMBER_MAX`）。用于「让两个频道互相监听」「让中心频道同时监听多个频道」：监听仍是单向、只认一跳、不传递，互相监听要两边各设一次；个人旁听（`/api/listen`）的上限 2 不动；每个听者同时最多收 `SFU_SLOTS` 路的限制不变。
+- 界面提示（「单向监听其他频道(最多 N 个)」）与超限报错文案跟着配置走：由服务端在 `/i18n.js` 末尾追加覆盖，只在 `LISTEN_MAX` 不是默认 3 时才追加，默认环境下 `/i18n.js` 与之前逐字节一致。
+- 测试：`listen-max-off.sh`（12）、`listen-max.sh`（9）、`listen-max-unlimited.sh`（8）、`listen-max-invalid.sh`（3，三种非法值各跑一遍）、`listen-max-sfu.sh`（17，需要带语音转发的实例：真实语音路由——来源频道的人说话监听频道听得到、反过来听不到、互相监听后两边互听、只认一跳不传递、删来源自动摘掉）；补丁重新生成（17 个文件）。
+- 对应的 SeAT 插件（`seat-rallyvox-system`）按 `GET /api/v1/meta` 的 `roomLevels` 适配三级：CA / CA2 管辖频道下拉、频道规则页的树形缩进与接待频道上级锁定；旧版服务端没有该字段时按两级处理。
+
+## 2026-12-05 — `0.6.1-seat23`（三级频道，新开关 `ROOM_LEVELS=3`；频道数上限 `ROOM_MAX`；频道名放宽为「同一上级下不重名」）
+
+- 新：频道可以有三级（顶级 → 二级 → 三级，3 级就够，例如「联盟 → 各军团 → 各军团的会议室 / 集结」）。`ROOM_LEVELS`（默认 `2` = 与上游一致，只认 `2` / `3`）。**只有第三级频道存 `path`**（`[顶级 id, 上级 id]`），第 1、2 级频道不存任何新字段（由 `parent` 推导），所以默认两级时存储与下发与之前一致；`/api/state` 与 `GET /api/v1/meta` 只多一个数字字段 `roomLevels`（全局共享字段，供 SeAT 插件决定 CA 作用范围可选哪些层级）。
+- CA 管「自己 scope 的频道及其下面所有层级」，CA2 仍只管 scope 那一个频道；CA 的 scope 须是还能再挂子频道的频道（两级时即顶级，三级时第 1、2 级都行），CA2 的 scope 须有上级。删除频道连带删除全部下级、隐藏 / 改进入权限后移人、接待 / 挂机频道的「上级是否隐藏」、作战通知按频道发、禁言继承、分层喊话 `branch:<频道>` 都按任意深度；分层喊话的目标不再要求是顶级（默认两级下 CA 因此也能对自己管辖范围内的单个子频道发 `branch:`，等同单频道喊话，界面不列出该选项）。
+- 新：`ROOM_MAX`（每社区频道数上限，默认 `40` = 与上游一致；`0` / `unlimited` / `infinite` = 不限）。频道名唯一性放宽为「同一上级之下不重名」（顶级频道之间不重名）：每家军团下都能有各自的「会议室」「集结」。这一条不依赖开关，默认环境下也生效。
+- 语音转发（Rust SFU）与路由逻辑未改（`server/sfu.mjs` 不动）；「谁听谁」的判断在真实代码上与 seat22 对比，在测量噪声内（在线 1000 人 / 60 频道 / 5 人同时说话：约 0.7 ms，前后无差别）。
+- 测试：`room-levels-off.sh`（23）、`room-levels.sh`（76）、`room-levels-max0.sh`（2）、`room-levels-model.sh`（62，纯函数单测）、`branch-shout-sfu.sh`（40，需要带语音转发的实例，用 SSE 的 `voice-slots` 核对三级里分层喊话的真实路由）、`e2e/room-levels.sh`（真浏览器）；补丁重新生成（17 个文件）。
+- 回滚注意：建了第三级频道之后，退回 seat22 之前要先删掉第三级频道（旧代码删上级只会连带删直接子频道，删不掉孙级）。
+
 ## 2026-12-05 — `0.6.1-seat22`（作战通知「外推」改由 SeAT 转发，新开关 `ALERT_FORWARD=1`，默认关）
 
 - 新：开关打开后，作战通知发布时勾了「外推」的通知会被记下（通知对象多 `external: true`，不下发网页端），SeAT 插件经新的 Bot API `GET /api/v1/alerts?since=&limit=`（`ops:read`，按 `at` 从旧到新）来取，再经 seat-qq-center 的统一出口发到 QQ 群（NapCat / 官方 QQ 桥两条通道都支持，带防封节流）。`GET /api/v1/meta` 多 `alertForward`；网页端「外推」勾选框在开了转发时即使没配 webhook 也显示（`alertForward` 是全局布尔，放进共享字段，对所有观看者一致）。原有的 6 种 webhook 外推照旧，两条路可以同时存在。

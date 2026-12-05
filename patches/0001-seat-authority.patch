@@ -17,13 +17,86 @@
      renderAlerts();
 --- a/public/app/dialogs.js
 +++ b/public/app/dialogs.js
-@@ -1,3 +1,5 @@
+@@ -1,5 +1,8 @@
 +// [fork] 本文件在上游 v0.6.1 基础上只改了一处：成员资料卡里给 MA 及以上多一栏「连接」（IP 与客户端，按需拉取 /api/member-connection；服务端 CONNECTION_LOG=1 才有数据；AGPL-3.0 §5 修改声明）
 +// [fork] EVE_AVATAR=1：编辑资料弹窗里，头像由 SeAT 同步的 EVE 主角色决定的账号隐藏「更换头像」按钮、把提示换成 app.profile.avatarManaged；关闭再打开恢复（其它账号 / 开关关时不受影响）
++// [fork seat23] ROOM_LEVELS=3：新建频道的「上级」下拉、CA/CA2 作用范围下拉、挂机频道列表与各频道标签改用层级工具（canHaveChildren / hiddenIn / roomLabel，完整路径）
  // 独立弹窗:资料卡与编辑资料、社区设置中心(资料与主色、准入与邀请、黑名单与管理日志)、频道新建 / 设置 / 分享、身份更换、重置密码、个人设置中心(语音与按键绑定、外观)、站长管理
- import { assignable, canAssignGroup, canEnter, canManageGroups, canSetListenFrom,canShout, isGlobal, manages, modes, rank, roles, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
+-import { assignable, canAssignGroup, canEnter, canManageGroups, canSetListenFrom,canShout, isGlobal, manages, modes, rank, roles, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
++import { assignable, canAssignGroup, canEnter, canHaveChildren, canManageGroups, canSetListenFrom,canShout, hiddenIn, isGlobal, manages, modes, rank, roles, roomPath, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
  import { t, termFor } from '../i18n.js';
-@@ -651,7 +653,7 @@
+ import { gameName, setHtml } from '../overlay-view.js';
+ 
+@@ -10,6 +13,8 @@
+       openDm, stopTalk, copyText, logout, bindForm, menuItems, openMenu, hideTooltip,
+   } = ctx;
+ 
++  // [fork seat23] 完整路径标签:祖先名按顺序用「 / 」连起来再加本频道名(顶级只显示自己名)
++  const roomLabel = room => room ? [...roomPath(room).map(roomName).filter(Boolean), room.name].join(' / ') : '';
+   // 一句话里夹着的昵称:过长时单独截断,完整昵称放悬停提示
+   const nameClip = name => `<span class="name-clip truncate" title="${esc(name)}">${esc(name)}</span>`;
+ 
+@@ -71,7 +76,7 @@
+     const { member, room } = $('#voice-log-filter').elements;
+     const [memberId, roomId] = [member.value, room.value];
+     member.replaceChildren(new Option(tr('ui.allMembers'), ''), ...[...members()].sort((a, b) => a.name.localeCompare(b.name, ctx.lang)).map(item => new Option(item.name, item.id, false, item.id === memberId)));
+-    room.replaceChildren(new Option(tr('ui.allChannels'), ''), ...rooms().map(item => new Option(item.parent ? `${roomName(item.parent)} / ${item.name}` : item.name, item.id, false, item.id === roomId)));
++    room.replaceChildren(new Option(tr('ui.allChannels'), ''), ...rooms().map(item => new Option(roomLabel(item), item.id, false, item.id === roomId)));
+   }
+   // more=true:接着上一页最后一条往下翻
+   async function loadVoiceLogs(more = false) {
+@@ -225,7 +230,7 @@
+     renderAccents($('#guild-accent-row'), guild.accent || '#0284c7');
+     // 准入与邀请:设了最低身份的频道不能当接待频道,选项置灰(当前接待频道除外)
+     const access = $('#guild-access-form');
+-    access.elements.reception.innerHTML = rooms().map(room => `<option value="${esc(room.id)}"${room.minRole && room.id !== guild.reception ? ' disabled' : ''}>${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('');
++    access.elements.reception.innerHTML = rooms().map(room => `<option value="${esc(room.id)}"${room.minRole && room.id !== guild.reception ? ' disabled' : ''}>${esc(roomLabel(room))}</option>`).join('');
+     access.elements.reception.value = guild.reception;
+     access.elements.guestsReceptionOnly.checked = guild.guestsReceptionOnly;
+     access.elements.publicJoin.checked = guild.publicJoin;
+@@ -253,8 +258,8 @@
+     const zones = timeZones.includes(guild.timeZone) ? timeZones : [...timeZones, guild.timeZone];
+     form.elements.timeZone.replaceChildren(...zones.map(zone => new Option(zone === 'UTC' ? tr('app.guild.utcEve') : zone, zone)));
+     form.elements.timeZone.value = guild.timeZone;
+-    const open = rooms().filter(room => !room.hidden && !rooms().find(parent => parent.id === room.parent)?.hidden);
+-    form.elements.afkRoomId.innerHTML = `<option value="">${tr('app.afk.none')}</option>${open.map(room => `<option value="${esc(room.id)}">${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('')}`;
++    const open = rooms().filter(room => !hiddenIn(room, rooms()));
++    form.elements.afkRoomId.innerHTML = `<option value="">${tr('app.afk.none')}</option>${open.map(room => `<option value="${esc(room.id)}">${esc(roomLabel(room))}</option>`).join('')}`;
+     form.elements.afkRoomId.value = guild.afkRoomId;
+     form.elements.afkMinutes.innerHTML = [5, 10, 15, 30, 60, 120, 240].map(value => `<option value="${value}">${tr('app.afk.minutes', { count: value })}</option>`).join('');
+     form.elements.afkMinutes.value = guild.afkMinutes;
+@@ -435,7 +440,7 @@
+     if (!ctx.state.invites) return;
+     const form = $('#temp-link-form');
+     // 只能绑定自己看得到且进得去的频道;选项随频道变化重画,保留已选的
+-    const options = rooms().filter(room => canEnter(ctx.state.member, room, ctx.state.guild, rooms())).map(room => `<option value="${esc(room.id)}">${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('');
++    const options = rooms().filter(room => canEnter(ctx.state.member, room, ctx.state.guild, rooms())).map(room => `<option value="${esc(room.id)}">${esc(roomLabel(room))}</option>`).join('');
+     if (form.elements.roomId.dataset.options !== options) {
+       const kept = form.elements.roomId.value;
+       form.elements.roomId.innerHTML = options;
+@@ -506,8 +511,8 @@
+     const field = $('#scope-field');
+     field.hidden = !roles[role]?.scoped;
+     if (field.hidden) return;
+-    const options = rooms().filter(room => (role === 'ca' ? !room.parent : room.parent) && manages(ctx.state.member, room));
+-    form.elements.scope.innerHTML = options.map(room => `<option value="${room.id}">${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('');
++    const options = rooms().filter(room => (role === 'ca' ? canHaveChildren(room, ctx.state.roomLevels) : room.parent) && manages(ctx.state.member, room));
++    form.elements.scope.innerHTML = options.map(room => `<option value="${room.id}">${esc(roomLabel(room))}</option>`).join('');
+   }
+   $('#role-form').elements.role.onchange = syncScope;
+ 
+@@ -540,8 +545,8 @@
+   }
+   function openChannelDialog(parent) {
+     const form = $('#channel-form');
+-    const parents = rooms().filter(room => !room.parent && manages(ctx.state.member, room));
+-    form.elements.parent.innerHTML = `${canShout(ctx.state.member.role) ? `<option value="">${tr('app.room.topLevel')}</option>` : ''}${parents.map(room => `<option value="${room.id}">${tr('app.room.under', { room: esc(room.name) })}</option>`).join('')}`;
++    const parents = rooms().filter(room => canHaveChildren(room, ctx.state.roomLevels) && manages(ctx.state.member, room));
++    form.elements.parent.innerHTML = `${canShout(ctx.state.member.role) ? `<option value="">${tr('app.room.topLevel')}</option>` : ''}${parents.map(room => `<option value="${room.id}">${tr('app.room.under', { room: esc(roomLabel(room)) })}</option>`).join('')}`;
+     if (parent) form.elements.parent.value = parent;
+     form.elements.minRole.innerHTML = minRoleOptions('');
+     form.elements.hidden.checked = false;
+@@ -651,7 +656,7 @@
      if (card.hidden) return;
      const member = members().find(item => item.id === card.dataset.target);
      if (!member) return closeProfile();
@@ -32,7 +105,7 @@
      setText(card.querySelector('.pc-meta'), [location, talkLabel(member)].filter(Boolean).join(' · ') + (member.joinedAt ? tr('app.profile.joined', { date: ctx.joinedDate.format(member.joinedAt) }) : ''));
      const listening = member.room && member.room === ctx.state.member?.room && member.id !== ctx.state.member.id;
      card.querySelector('.volume')?.toggleAttribute('hidden', !listening);
-@@ -680,6 +682,7 @@
+@@ -680,6 +685,7 @@
        <small class="pc-meta"></small>
        ${ctx.state.altUserIds?.includes(member.id) ? `<button class="text-button pc-alts" type="button" data-pc="alts">${tr('app.alts.profileHint')}</button>` : ''}
        ${!self && isGlobal(ctx.state.member?.role) && ctx.state.plugins?.eve?.enabled ? '<details class="pc-eve" hidden></details>' : ''}
@@ -40,7 +113,7 @@
        <span class="quality"></span>
        ${ctx.coarse && !self ? ctx.memberVolume(member) : ''}
        <div class="pc-actions${self ? " self" : ""}">${self ? `${ctx.state.account?.temp ? '' : `<button class="button primary" type="button" data-pc="edit">${tr("app.profile.edit")}</button>`}<button class="button danger" type="button" data-pc="logout">${tr('ui.logout')}</button>` : ''}${!self && ctx.state.member && !ctx.state.account?.temp && !member.temp ? `<button class="button" type="button" data-pc="dm">${tr('app.member.dm')}</button>` : ''}${!self && menuItems(member).some(item => item.action !== 'dm') ? `<button class="button" type="button" data-pc="manage">${tr('app.profile.manage')}</button>` : ''}</div>
-@@ -688,7 +691,7 @@
+@@ -688,7 +694,7 @@
      card.hidden = false;
      renderProfileVoice();
      // 已绑定角色(含小号)只有 MA+ 能查,按需拉取
@@ -49,7 +122,7 @@
      if (section) api(`/api/member-identities?${new URLSearchParams({ member: id })}`).then(({ identities }) => {
        const list = identities.filter(item => item.provider === 'eve');
        if (!list.length || card.dataset.target !== id) return;
-@@ -696,6 +699,17 @@
+@@ -696,6 +702,17 @@
        section.hidden = false;
        positionProfile();
      }).catch(error => notify(error.message));
@@ -67,7 +140,7 @@
    }
    // 一行角色:[缩写] 角色名 + 主角色标记 + 可选操作按钮
    const eveRow = (item, actions = '') => `<div class="eve-item"><span class="truncate" title="${esc(item.allianceName ? `${item.corpName} / ${item.allianceName}` : item.corpName)}">${esc(`[${item.corpTicker}] ${item.name}`)}</span>${item.main ? `<span class="eve-main">${tr('app.eve.main')}</span>` : ''}${actions}</div>`;
-@@ -729,6 +743,11 @@
+@@ -729,6 +746,11 @@
      const form = $('#profile-form');
      avatarData = null;
      $('#avatar-preview').outerHTML = avatar({ ...self, talking: null }, 'big').replace('class="avatar', 'id="avatar-preview" class="avatar');
@@ -81,13 +154,25 @@
      form.elements.tags.value = (self.tags || []).join(',');
 --- a/public/app/integrations.js
 +++ b/public/app/integrations.js
-@@ -1,4 +1,5 @@
+@@ -1,11 +1,15 @@
  // 外部集成:社区设置中心的「游戏集成」(游戏插件清单与 EVE 配置面板)与外部接口令牌、账号与安全里的 EVE 角色、SSO 跳回提示
+-import { roles } from '../model.js';
 +// [fork] 在上游 v0.6.1 基础上把新令牌权限 members:admin 加进令牌表单的权限清单（AGPL-3.0 §5 修改声明）
- import { roles } from '../model.js';
++// [fork seat23] ROOM_LEVELS=3：EVE 规则里的 CA 作用范围改为列出 canHaveChildren 的频道，默认 scope 仍取第一个顶级频道
++import { canHaveChildren, roles, roomPath } from '../model.js';
  import { setHtml } from '../overlay-view.js';
  
-@@ -37,15 +38,17 @@
+ export function initIntegrations(ctx) {
+   const {
+-    $, esc, tr, api, notify, rooms, setText, copyText, bindForm, eveRow,
++    $, esc, tr, api, notify, rooms, roomName, setText, copyText, bindForm, eveRow,
+   } = ctx;
++  // [fork seat23] 完整路径标签:祖先名按顺序用「 / 」连起来再加本频道名(顶级只显示自己名)
++  const roomLabel = room => room ? [...roomPath(room).map(roomName).filter(Boolean), room.name].join(' / ') : '';
+ 
+   // 账号与安全:本人绑定的 EVE 角色,可设为主角色、解绑、添加小号
+   function renderAccountEve() {
+@@ -37,15 +41,17 @@
      }
    }
  
@@ -106,7 +191,7 @@
      const date = new Intl.DateTimeFormat(ctx.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
      setHtml($('#bot-token-list'), ctx.state.botTokens.length ? ctx.state.botTokens.map(item => {
        const used = item.lastUsedAt ? tr('app.bot.used', { date: date.format(item.lastUsedAt) }) : tr('app.bot.unused');
-@@ -60,7 +63,7 @@
+@@ -60,7 +66,7 @@
      closeGameConfig();
    });
    bindForm('#bot-token-form', async values => {
@@ -115,11 +200,25 @@
      if (!scopes.length) throw new Error(tr('app.bot.pickScope'));
      const { token } = await api('/api/bot-tokens', { name: values.name, scopes });
      $('#bot-token-value').value = token;
+@@ -112,11 +118,11 @@
+     const mine = $('#eve-mine');
+     setText(mine, tr(mode === 'corp' ? 'app.eve.myCorp' : 'app.eve.myAlliance'));
+     mine.disabled = !main || (mode === 'alliance' && !main.allianceId);
+-    const tops = rooms().filter(room => !room.parent);
++    const tops = rooms().filter(room => canHaveChildren(room, ctx.state.roomLevels));
+     setHtml($('#eve-rule-list'), eveDraft.rules.length ? eveDraft.rules.map((rule, index) => `<div class="eve-item${rule.role === 'ca' ? ' scoped' : ''}">
+     <span class="truncate" title="${esc(rule.name)}">${esc(`${tr(rule.type === 'corp' ? 'ui.eveCorp' : 'ui.eveAlliance')} · [${rule.ticker}] ${rule.name}`)}</span>
+     <select data-rule-role="${index}" aria-label="${tr('app.eve.ruleRole')}">${roleOptions([...eveRoles, 'ca'], rule.role)}</select>
+-    ${rule.role === 'ca' ? `<select data-rule-scope="${index}" aria-label="${tr('app.eve.ruleScope')}">${tops.map(room => `<option value="${esc(room.id)}"${room.id === rule.scope ? ' selected' : ''}>${esc(room.name)}</option>`).join('')}</select>` : ''}
++    ${rule.role === 'ca' ? `<select data-rule-scope="${index}" aria-label="${tr('app.eve.ruleScope')}">${tops.map(room => `<option value="${esc(room.id)}"${room.id === rule.scope ? ' selected' : ''}>${esc(roomLabel(room))}</option>`).join('')}</select>` : ''}
+     <button class="ghost-icon" type="button" data-rule-remove="${index}" title="${tr('app.eve.remove')}" aria-label="${tr('app.eve.remove')}"><svg aria-hidden="true"><use href="#i-win-close"/></svg></button></div>`).join('') : `<p class="empty">${tr('app.eve.noRules')}</p>`);
+     const sample = main || { corpTicker: 'CORP', name: 'PilotName' };
+     setText($('#eve-preview'), form.elements.syncNickname.checked ? tr('app.eve.preview', { name: `[${sample.corpTicker}] ${sample.name}` }) : '');
 --- a/public/app.js
 +++ b/public/app.js
 @@ -1,4 +1,4 @@
 -import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHear, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, readHubGuilds, roles } from './model.js';
-+import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHear, canPeekRoom, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, readHubGuilds, roles } from './model.js';
++import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, readHubGuilds, roles, roomPath } from './model.js';
  import { activeSeconds, canUseNameColor, hoursToNext, levelIcons, nameColors } from './model.js';
  import { currentLanguage, t, termFor, translatePage } from './i18n.js';
  import { setupTerms, termPresets } from './i18n/html.js';
@@ -135,7 +234,7 @@
    const response = await fetch(path, options);
    const result = await response.json();
    if (!response.ok) throw Object.assign(new Error(payloadText(result) || tr('app.request.failed')), { code: result.code });
-@@ -143,7 +145,13 @@
+@@ -143,7 +145,15 @@
  // 零社区账号的快照里 rooms 是空数组:与未登录一样拿示例频道垫底(被零社区引导页盖住),免得界面没有可选中的频道
  function rooms() { return state.rooms?.length ? state.rooms : localizedInitialRooms(lang); }
  function members() { return state.members || demoMembers(); }
@@ -145,11 +244,13 @@
 +//   还没登录（state.member 为空，成员列表是演示数据）时没有「别人」可言，不隐藏——也避免后面拿空的 self 去调 canPeekRoom。
 +const hidesRoom = member => Boolean(state.member) && member.id !== state.member.id;
  function roomName(id) { return rooms().find(room => room.id === id)?.name || ''; }
++// [fork seat23] 完整路径标签:祖先名按顺序用「 / 」连起来再加本频道名(顶级只显示自己名),三级时能看出「联盟 / 军团 / 会议室」
++const roomLabel = room => room ? [...roomPath(room).map(roomName).filter(Boolean), room.name].join(' / ') : '';
 +function groupName(id) { return (state.groups || []).find(group => group.id === id)?.name || id; }
  const roomOf = member => rooms().find(room => room.id === member?.room);
  const canMoveMember = member => member.room && canModerate(state.member, member, roomOf(member));
  const moveTarget = (member, room) => member.room !== room.id && canMoveTo(state.member, member, room, state.guild, rooms());
-@@ -203,12 +211,13 @@
+@@ -203,12 +213,13 @@
  }
  
  // 喊话目标的显示名:分层喊话(branch:<顶级频道>)显示为「频道名(含子频道)」
@@ -164,7 +265,7 @@
    return tr('app.voice.shoutTo', { room: roomName(member.talking) });
  }
  // 定向喊话可选的目标:MA 及以上是自己所在频道以外的各频道,有二级频道的顶级频道后面另跟一项「含子频道」;CA 只有自己管辖的那一支
-@@ -218,6 +227,9 @@
+@@ -218,6 +229,9 @@
      if (room.id !== self.room && canShoutTo(self, room.id, rooms())) list.push(room.id);
      if (rooms().some(kid => kid.parent === room.id) && canShoutTo(self, `branch:${room.id}`, rooms())) list.push(`branch:${room.id}`);
    }
@@ -174,7 +275,7 @@
    return list;
  }
  
-@@ -310,7 +322,7 @@
+@@ -310,7 +324,7 @@
    // 防间谍:社区设了人数统计可见范围时,身份不够的人不显示频道人数
    const showCounts = canSeeCounts(self, state.guild);
    const row = (room, depth) => {
@@ -183,7 +284,7 @@
      const kids = rooms().filter(item => item.parent === room.id);
      const open = !collapsed.has(room.id);
      // 未读:本频道显示条数;折叠后子频道有未读时只加粗
-@@ -367,7 +379,8 @@
+@@ -367,7 +381,8 @@
        lastGroup = group;
      }
      const canEdit = state.member && menuItems(member).some(item => item.action !== 'dm');
@@ -193,7 +294,7 @@
      const contents = `${avatar(member)}<span class="member-name"><strong class="truncate" title="${esc(fullName(member))}">${nameHtml(member, 'truncate', true, true)}${activeDot(member)}</strong><small>${levelHtml(member)}<span class="truncate">${esc(sub)}</span></small></span>${tempTag(member)}${mutedMark(member)}${roleIcon(member)}`;
      const cls = `member-row ${member.online ? '' : 'offline'}`;
      const html = canEdit ? `<button class="${cls}" type="button" data-member="${member.id}"${canMoveMember(member) ? ' draggable="true"' : ''} aria-haspopup="menu" title="${tr('app.member.manageHint')}" aria-label="${tr('app.roster.manage', { name: esc(member.name) })}">${contents}</button>` : `<div class="${cls}" data-member="${member.id}">${contents}</div>`;
-@@ -395,7 +408,7 @@
+@@ -395,7 +410,7 @@
    const incoming = self ? members().filter(member => canHear(member, self, rooms()) && member.talking !== 'current') : [];
  
    // 频道舞台
@@ -202,7 +303,13 @@
    const currentRoom = awayVoice ? tr('app.voice.currentRoom', { room: `${awayVoice.guildName} · ${awayVoice.roomName}` }) : self?.room ? tr('app.voice.currentRoom', { room: roomName(self.room) }) : tr('app.voice.disconnected');
    const joinHint = esc(currentRoom + (occupants.length && canSeeCounts(self, state.guild) ? tr('app.voice.occupants', { count: occupants.length }) : ''));
    const joinBar = !joined ? `<div class="stage-empty"><span class="grow truncate" title="${joinHint}">${joinHint}</span><button class="button primary" type="button" data-action="connect">${voiceRoom ? tr('app.voice.switch') : tr('app.voice.join')}</button></div>` : '';
-@@ -592,7 +605,7 @@
+@@ -587,12 +602,12 @@
+   }
+   $('#channel-add').toggleAttribute('hidden', !self || !(canShout(self.role) || self.role === 'ca'));
+   const mode = current.mode && current.mode !== 'free' ? modes[current.mode] : null;
+-  const parent = current.parent ? roomName(current.parent) : tr('app.room.subchannel');
++  const parent = current.parent ? roomLabel(rooms().find(item => item.id === current.parent)) : tr('app.room.subchannel');
+   const subtitle = current.num ? tr('app.room.subtitle', { number: current.num, parent }) : parent;
    const gear = self && manages(self, current) ? `<button class="ghost-icon" type="button" data-room-settings title="${tr('app.room.settings')}" aria-label="${tr('app.room.settings')}">${icon('gear')}</button>` : '';
    const thumb = current.image ? `<span class="room-thumb"><img src="/files/${esc(current.image)}" alt=""></span>` : icon('speaker');
    const heading = $('#room-heading');
@@ -211,7 +318,7 @@
    const back = `<button class="ghost-icon m-only" type="button" data-tab-go="channels" aria-label="${tr('app.mobile.back')}">${icon('back')}</button>`;
    const stageToggle = inRoom ? `<button class="ghost-icon m-only stage-toggle" type="button" data-stage-toggle aria-pressed="${!$('.app').classList.contains('stage-off')}" aria-label="${canSeeCounts(self, state.guild) ? tr('app.mobile.occupants', { count: inRoom }) : tr('app.mobile.occupantsToggle')}">${icon('users')}${canSeeCounts(self, state.guild) ? `<span>${inRoom}</span>` : ''}</button>` : '';
    if (setHtml(heading, `${back}${thumb}<strong class="truncate" title="${esc(current.name)}">${esc(current.name)}</strong><span class="crumb truncate" title="${esc(subtitle)}">${esc(subtitle)}</span>${mode ? `<span class="mode-tag ${current.mode}" title="${tr(mode.hint)}">${tr(mode.name)}</span>` : ''}<span class="spacer"></span>${current.description ? `<span class="desc truncate" title="${esc(current.description)}">${esc(current.description)}</span>` : ''}${stageToggle}${self ? `<button class="ghost-icon" type="button" data-share title="${tr('app.room.share')}" aria-label="${tr('app.room.share')}">${icon('link')}</button>` : ''}${gear}`)) heading.append(rosterOpen);
-@@ -1656,7 +1669,8 @@
+@@ -1656,7 +1671,8 @@
    const email = state.account?.email;
    $('#account-email').hidden = !email;
    setText($('#account-email'), email ? tr('app.account.email', { email }) : '');
@@ -221,7 +328,7 @@
    const form = $('#account-form').elements;
    $('#account-bind-note').hidden = $('#account-bind-email').hidden = $('#account-bind-code').hidden = !on;
    form.email.disabled = form.emailCode.disabled = !on;
-@@ -1728,14 +1742,18 @@
+@@ -1728,14 +1744,18 @@
  function fillAccount() {
    const form = $('#account-form');
    const has = state.account?.hasPassword;
@@ -241,6 +348,38 @@
  }
  // 退出登录:资料卡与「账号与安全」分区共用
  async function logout() {
+@@ -2206,11 +2226,11 @@
+     for (const [mode, { name }] of Object.entries(modes)) {
+       items.push({ action: `room-mode-${mode}`, label: tr(name), checked: mode === (room.mode || 'free') });
+     }
+-    if (!room.parent) items.push({ action: 'room-add', label: tr('app.room.addSubchannel'), icon: 'plus' });
++    if (canHaveChildren(room, state.roomLevels)) items.push({ action: 'room-add', label: tr('app.room.addSubchannel'), icon: 'plus' });
+   }
+   const reception = rooms().find(item => item.id === state.guild.reception);
+   if (isGlobal(self?.role) && room.id !== reception.id) items.push({ action: 'room-reception', label: tr('app.room.setReception') });
+-  if (self && canDeleteRoom(self, room, rooms().find(item => item.id === room.parent), room.id === reception.id || room.id === reception.parent)) {
++  if (self && canDeleteRoom(self, room, rooms().find(item => item.id === room.parent), room.id === reception.id || roomPath(reception).includes(room.id))) {
+     items.push({ action: 'room-delete', label: tr('app.room.delete'), icon: 'out', danger: true });
+   }
+   showMenu(id, `<strong>${esc(room.name)}</strong> #${room.num || ''}`, items, x, y);
+@@ -2635,7 +2655,7 @@
+   if (!member) return;
+   if (action === 'move') {
+     const items = rooms().filter(room => moveTarget(member, room)).map(room => {
+-      const label = esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name);
++      const label = esc(roomLabel(room));
+       return { action: `move-${room.id}`, label: `<span class="truncate" title="${label}">${label}</span>` };
+     });
+     return showMenu(id, tr('app.member.moveTitle', { name: esc(member.name) }), items, event.clientX, event.clientY);
+@@ -2688,7 +2708,7 @@
+   if (action === 'target') {
+     return dropMenu(event.target.closest('button'), tr('app.voice.targetMenu'), shoutTargets(state.member).map(id => {
+       const room = rooms().find(item => item.id === id);
+-      const name = esc(room?.parent ? `${roomName(room.parent)} / ${room.name}` : targetName(id));
++      const name = esc(room ? roomLabel(room) : targetName(id));
+       return { action: `pick-target-${id}`, label: `<span class="truncate" title="${name}">${name}</span>`, checked: id === target };
+     }));
+   }
 --- a/public/i18n/server.js
 +++ b/public/i18n/server.js
 @@ -22,6 +22,7 @@
@@ -417,7 +556,34 @@
  // 身份参照 YY 马甲体系,按权限从高到低排列
  export const roles = {
    owner: { name: 'role.owner', short: 'role.owner.short', color: '#b07cff' },
-@@ -87,8 +91,13 @@
+@@ -36,11 +40,24 @@
+ }));
+ export const initialRooms = localizedInitialRooms('zh-CN');
+ 
+-// 是否管理某频道:CA 管其子频道及下属二级频道,CA2 只管自己的二级频道
++// [fork] 频道层级工具(ROOM_LEVELS=3 时支持顶级 → 二级 → 三级,3 级就够)。path 只存在第三级频道上(创建时写入),
++// 第 1、2 级由 parent 推导,所以旧的两级数据(没有 path)结果与改前一致。
++// room.path = [顶级 id, 上级 id](不含自己);没有 path 时按 parent 推:顶级 → [],二级 → [parent],三级 → [顶级, 上级]
++export const roomPath = room => room?.path ?? (room?.parent ? [room.parent] : []);
++// 层级深度:顶级 0,二级 1,三级 2
++export const roomDepth = room => roomPath(room).length;
++// 还能不能再往下建子频道:depth < levels - 1(两级时只有顶级可建,三级时顶级与二级都可建)
++export const canHaveChildren = (room, levels = 2) => roomDepth(room) < levels - 1;
++// 是否在「ancestorId 这一支」里(含 ancestorId 自身)
++export const inBranch = (room, ancestorId) => room?.id === ancestorId || roomPath(room).includes(ancestorId);
++// 频道本身或任一上级被隐藏(替换原来只看直接上级的写法;canSeeRoom 会沿 parent 递归,所以这里要对齐)
++export const hiddenIn = (room, rooms) => Boolean(room?.hidden || roomPath(room).some(id => rooms?.find(item => item.id === id)?.hidden));
++
++// 是否管理某频道:CA 管其 scope 频道及它下面所有层级(靠 room.path 判断祖先,不传频道列表也能用),CA2 只管自己的那个频道
+ export function manages(member, room) {
+   if (!member || !room) return false;
+   if (isGlobal(member.role)) return true;
+-  if (member.role === 'ca') return room.id === member.scope || room.parent === member.scope;
++  if (member.role === 'ca') return room.id === member.scope || roomPath(room).includes(member.scope);
+   if (member.role === 'ca2') return room.id === member.scope;
+   return false;
+ }
+@@ -87,8 +104,13 @@
  export const inGroups = (member, room) => Boolean(room.allowedGroups?.some(id => member.groups?.includes(id)));
  // 达到频道最低身份(没设则不限)
  const meetsRole = (member, room) => !room.minRole || rank(member.role) <= rank(room.minRole);
@@ -433,7 +599,7 @@
  // 增删改权限组定义:OW / VP(站长另由服务端放行)
  export const canManageGroups = member => Boolean(member) && rank(member.role) >= 0 && rank(member.role) <= rank('vp');
  // 给成员分配 / 撤销某个组:OW 任意;VP 普通组与自己已持有的密室组;MA 只能动普通组(站长另由服务端放行)
-@@ -121,6 +130,8 @@
+@@ -121,6 +143,8 @@
    const parent = room.parent && rooms?.find(item => item.id === room.parent);
    if (parent && !canSeeRoom(member, parent, guild, rooms)) return false;
    if (!room.hidden) return true;
@@ -442,7 +608,7 @@
    // 按组隐藏的密室:只有 OW 兜底,其余(含 VP / MA)须持有其中一组并达到最低身份
    if (room.allowedGroups?.length) return Boolean(member) && (member.role === 'owner' || (meetsRole(member, room) && inGroups(member, room)));
    if (room.minRole === 'owner' || room.minRole === 'vp') return Boolean(member) && rank(member.role) <= rank(room.minRole);
-@@ -135,6 +146,8 @@
+@@ -135,13 +159,15 @@
  export function canPeekRoom(member, room, guild, rooms) {
    if (!canSeeRoom(member, room, guild, rooms)) return false;
    if (member.room === room.id) return true;
@@ -451,7 +617,16 @@
    const strict = guild?.peekMinRole === 'owner' || guild?.peekMinRole === 'vp';
    if (manages(member, room) && !room.hidden && !(strict && isGlobal(member.role))) return true;
    return !guild?.peekMinRole || rank(member.role) <= rank(guild.peekMinRole);
-@@ -156,7 +169,7 @@
+ }
+ 
+-// 子频道的禁言对其二级频道同样生效
+-export const isMutedIn = (member, room) => Boolean(member.muted || (room && member.mutedIn?.some(id => id === room.id || id === room.parent)));
++// 禁言继承:本频道或任一上级被禁言即视为禁言(原来只看直接上级)
++export const isMutedIn = (member, room) => Boolean(member.muted || (room && member.mutedIn?.some(id => id === room.id || roomPath(room).includes(id))));
+ 
+ // 游客(白马甲)只能在接待频道发言,其他频道只能听;room.guestTalk 由服务端在下发频道时按接待频道标出(core.mjs 的 roomView)
+ // 临时访客不走游客规则,按链接的 allowTalk(仅收听的链接一律不能开麦)
+@@ -156,7 +182,7 @@
    return true;
  }
  
@@ -460,23 +635,32 @@
  // 在本频道说话另有两条单向监听(只认一跳,不链式传递):收听者所在频道监听着说话者的频道(room.listenFrom),或收听者本人正在旁听它(listening)
  export function canHear(speaker, listener, rooms) {
    if (!speaker?.room || !listener?.room || !speaker.talking || speaker.id === listener.id) return false;
-@@ -167,12 +180,15 @@
+@@ -165,17 +191,22 @@
+   }
+   if (speaker.talking.startsWith('branch:')) {
      const branch = speaker.talking.slice(7);
-     return listener.room === branch || rooms?.find(room => room.id === listener.room)?.parent === branch;
+-    return listener.room === branch || rooms?.find(room => room.id === listener.room)?.parent === branch;
++    // 分层喊话:收听者所在频道须在 branch 这一支里(branch 本身或任意下级)。
++    // 先比 listener.room === branch:没传 rooms / 找不到收听者所在频道对象时,与改前一样「就在 branch 本身」仍听得到
++    return listener.room === branch || inBranch(rooms?.find(room => room.id === listener.room), branch);
    }
 +  if (speaker.talking.startsWith('group:')) return Boolean(listener.groups?.includes(speaker.talking.slice(6)));
    return speaker.talking === 'all' || speaker.talking === listener.room;
  }
  
 -// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话)
-+// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话);
++// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标可以是任一有下级的频道,全局角色任意,CA 只能向自己 scope 这一支里的频道喊话;
 +// 组内喊话:只有 CA 及以上(FC 及管理层)能用——普通成员即使持有组(如「全员」组)也不能;MA 及以上可对任意组,CA 只能对自己所在的组(防止跨组骚扰)
  export function canShoutTo(member, target, rooms) {
    if (!member || typeof target !== 'string') return false;
 +  if (target.startsWith('group:')) return rank(member.role) >= 0 && rank(member.role) <= rank('ca') && (isGlobal(member.role) || Boolean(member.groups?.includes(target.slice(6))));
    if (!target.startsWith('branch:')) return isGlobal(member.role);
    const room = rooms.find(item => item.id === target.slice(7));
-   return Boolean(room && !room.parent && (isGlobal(member.role) || (member.role === 'ca' && member.scope === room.id)));
+-  return Boolean(room && !room.parent && (isGlobal(member.role) || (member.role === 'ca' && member.scope === room.id)));
++  return Boolean(room && (isGlobal(member.role) || (member.role === 'ca' && inBranch(room, member.scope))));
+ }
+ 
+ // 频道级单向监听(目标频道的人听得到来源频道的本频道讲话,反过来听不到):须同时管理两个频道
 --- a/public/overlay-view.js
 +++ b/public/overlay-view.js
 @@ -27,14 +27,22 @@
@@ -520,19 +704,32 @@
  }
 --- a/server/alerts.mjs
 +++ b/server/alerts.mjs
-@@ -1,8 +1,10 @@
+@@ -1,8 +1,11 @@
  // 作战通知:发布、响应、催促 / 结束、到点提醒,以及六平台官方群机器人外推
 +// [fork] ALERT_FORWARD=1:作战通知「外推」改由 SeAT 转发——勾了外推的通知在对象上记 external:true 供 SeAT 插件拉取,
 +//   原有的 webhook 外推照旧(两条路可以同时存在)。其余情况通知对象与上游逐字节一致(AGPL-3.0 §5 修改声明)。
++// [fork seat23] ROOM_LEVELS=3:按频道发作战通知连带该频道的全部下级(任意深度,仍须 may(kid))。
  import { randomUUID } from 'node:crypto';
  import { t } from '../public/i18n.js';
- import { canSeeRoom, isGlobal, manages, roles } from '../public/model.js';
+-import { canSeeRoom, isGlobal, manages, roles } from '../public/model.js';
 -import { alertCounts, alertFull, alertView, alertVisible, data, event, flushNotify, guarded, guildData, guildLang, guildView, guildZone, limitMember, notify, origin, persist, persistGuild, presence, registerLimiter, reject, reply, sent, streams, tell, termParams, text, withLog } from './core.mjs';
++import { canSeeRoom, isGlobal, manages, roles, roomPath } from '../public/model.js';
 +import { alertCounts, alertForwardEnabled, alertFull, alertView, alertVisible, data, event, flushNotify, guarded, guildData, guildLang, guildView, guildZone, limitMember, notify, origin, persist, persistGuild, presence, registerLimiter, reject, reply, sent, streams, tell, termParams, text, withLog } from './core.mjs';
  
  // ===== 作战通知 =====
  const alertLife = 2 * 3_600_000;
-@@ -114,7 +116,9 @@
+@@ -103,8 +106,8 @@
+   } else if (type === 'rooms') {
+     const chosen = picked('rooms').map(id => g.rooms.find(item => item.id === id));
+     if (!chosen.length || chosen.some(item => !item || !may(item))) reject(403, 'err.alertRoom');
+-    // 按频道 = 发布时在这些频道(含子频道)里的在线成员
+-    const inside = new Set(chosen.flatMap(item => [item.id, ...g.rooms.filter(kid => kid.parent === item.id && may(kid)).map(kid => kid.id)]));
++    // 按频道 = 发布时在这些频道(含全部下级,任意深度,仍须 may(kid))里的在线成员
++    const inside = new Set(chosen.flatMap(item => g.rooms.filter(kid => (kid.id === item.id || roomPath(kid).includes(item.id)) && may(kid)).map(kid => kid.id)));
+     scope = { type, rooms: chosen.map(item => item.id) };
+     targets = g.members.filter(member => inside.has(presence.get(member.id)?.room));
+   } else reject(type === 'all' || type === 'roles' ? 403 : 400, type === 'all' || type === 'roles' ? 'err.alertPublish' : 'err.alertScope');
+@@ -114,7 +117,9 @@
    if (!ids.length) reject(400, 'err.alertNobody');
    limitMember(alertAttempts, actor.id || `bot:${actor.botId}`, 60_000, 3, 'err.alertRate');
    const alert = { id: randomUUID(), title, note: text(input.note, 200), room: room.id, startAt, level: input.level === 'urgent' ? 'urgent' : 'normal',
@@ -768,10 +965,12 @@
 +}
 --- a/server/core.mjs
 +++ b/server/core.mjs
-@@ -1,12 +1,15 @@
+@@ -1,12 +1,17 @@
  // 核心:配置与存储、在线态与推送、HTTP / 安全通用工具(各领域模块只依赖本文件、sfu.mjs 与 public/model.js)
++// [fork seat23] ROOM_LEVELS / ROOM_MAX:频道支持三级(默认 2 级不变)与频道数上限(默认 40 不变)。roomLevels 是全局值放进 sharedView / sharedFields(与 alertForward 同),第 3 级频道才存 path。
 +// [fork] EVE_AVATAR=1：成员头像 = EVE 主角色的肖像（publicMember / accountView 里的 avatar 优先用 portrait.mjs 的 avatarId()，头像 URL 不含角色 id）
 +// [fork] ALERT_FORWARD=1：作战通知「外推」改由 SeAT 转发。alertForward 是全局布尔,放进 sharedView / sharedFields(参考 emailVerify),alertView 剔除 external 不下发网页端
++// [fork seat24] LISTEN_MAX:频道「单向监听」的来源个数上限改成可配置(默认 3 与上游一致)。(AGPL-3.0 §5 修改声明)
  import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
  import { dirname, join, resolve } from 'node:path';
  import { membershipKeys, openStore } from '../store.mjs';
@@ -781,12 +980,12 @@
 -import { activeSeconds, levelOf } from '../public/model.js';
 -import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
 +import { activeSeconds, externalManagedBy, levelOf } from '../public/model.js';
-+import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
++import { canEnter, canHear, canPeekRoom, canPersonalListen, canSeeRoom, hasPeekRule, hiddenIn, inGroups, isSecretGroup, canPriority, canSpeakIn, defaultMicTime, initialRooms, isGlobal, isPrioritySpeaker, roles } from '../public/model.js';
 +import { avatarId, managed } from './portrait.mjs';
  
  export const host = process.env.HOST || '127.0.0.1';
  export const port = Number(process.env.PORT || 7419);
-@@ -22,6 +25,11 @@
+@@ -22,6 +27,22 @@
  export const setupToken = createHash('sha256').update(`rallyvox-setup-v1:${ownerCode}`).digest('hex').slice(0, 32);
  const iceServers = JSON.parse(process.env.ICE_SERVERS || '[]');
  export const trustProxy = process.env.TRUST_PROXY === '1';
@@ -795,10 +994,31 @@
 +// 单机语音的承载以「同时在线」计(上游压测 300 人)。上限也是一道保险:令牌泄露 / 同步出 bug 时,账号不会无限增长
 +const memberMaxRaw = String(process.env.MEMBER_MAX ?? '').trim().toLowerCase();
 +export const memberMax = ['0', 'unlimited', 'infinite'].includes(memberMaxRaw) ? Infinity : Math.floor(Number(memberMaxRaw)) > 0 ? Math.floor(Number(memberMaxRaw)) : 500;
++// [fork] ROOM_LEVELS:频道最多几级,默认 2(与上游一致),只认 2 或 3,其它一律按 2。3 = 允许第三级(顶级 → 二级 → 三级,3 级就够)。
++// 第 1、2 级频道不存任何新字段(由 parent 推导),只有第 3 级存 path(见 model.js 的 roomPath),保证 ROOM_LEVELS=2 时存储与下发与上游逐字节一致
++const roomLevelsRaw = String(process.env.ROOM_LEVELS ?? '').trim();
++export const roomLevels = roomLevelsRaw === '3' ? 3 : 2;
++// [fork] ROOM_MAX:每个社区的频道数上限,默认 40(与上游一致);写法照抄 MEMBER_MAX:0 / unlimited / infinite = 不限,其它按正整数,非法按默认
++const roomMaxRaw = String(process.env.ROOM_MAX ?? '').trim().toLowerCase();
++export const roomMax = ['0', 'unlimited', 'infinite'].includes(roomMaxRaw) ? Infinity : Math.floor(Number(roomMaxRaw)) > 0 ? Math.floor(Number(roomMaxRaw)) : 40;
++// [fork] LISTEN_MAX:每个频道「单向监听」的来源个数上限,默认 3(与上游一致);写法照抄 MEMBER_MAX / ROOM_MAX:0 / unlimited / infinite = 不限,其它按正整数,非法按默认。
++// 只放大「谁听谁」的判定上限(canHear 里是数组 includes,上限放大不影响性能);每个听者同时最多收 SFU_SLOTS 路的上限不变
++const listenMaxRaw = String(process.env.LISTEN_MAX ?? '').trim().toLowerCase();
++export const listenMax = ['0', 'unlimited', 'infinite'].includes(listenMaxRaw) ? Infinity : Math.floor(Number(listenMaxRaw)) > 0 ? Math.floor(Number(listenMaxRaw)) : 3;
  // 强制所有语音走 TURN 中继,适合跨国或严格防火墙(站长面板可覆盖,见下方 turnConfig)
  const envRelayOnly = process.env.ICE_RELAY_ONLY === '1';
  // 同主域多频道切换(可选,默认关闭):几个实例部署在同一主域的不同子域名下时,前端据此写跨子域名的书签 Cookie(rv_guilds)。
-@@ -160,6 +168,9 @@
+@@ -131,7 +152,8 @@
+   slug: g.settings.slug || '', standalone: Boolean(g.settings.slug && g.settings.standalone), ...afkConfig(g) });
+ // 挂机自动移动:独立开关 afkEnabled(默认关),关掉时保留已选的挂机频道与超时(默认 30 分钟);挂机频道被删或改成隐藏(含上级隐藏)时按关闭处理
+ export function afkConfig(g) {
+-  const room = g.rooms.find(item => item.id === g.settings.afkRoomId && !item.hidden && !g.rooms.find(parent => parent.id === item.parent)?.hidden);
++  // 挂机频道被删或改成隐藏(含任一上级隐藏)时按关闭处理
++  const room = g.rooms.find(item => item.id === g.settings.afkRoomId && !hiddenIn(item, g.rooms));
+   return { afkEnabled: Boolean(g.settings.afkEnabled && room), afkRoomId: room?.id || '', afkMinutes: g.settings.afkMinutes || 30 };
+ }
+ // EVE 插件配置(默认值 + 已保存的部分);clientSecret 绝不下发
+@@ -160,6 +182,9 @@
  export const sendSystemMail = mail => sendMail(mail, data.system.smtp);
  // 注册邮箱验证:SMTP_REQUIRE_VERIFY=1 或站长开启,且须已配好 SMTP(没配时一律不要求,免得误配锁死注册)
  export const emailVerifyRequired = () => currentSmtpInfo().configured && (process.env.SMTP_REQUIRE_VERIFY === '1' || data.system.requireEmailVerify === true);
@@ -808,7 +1028,7 @@
  const mergedMembers = new WeakMap();
  function mergeMember(user, membership) {
    const hit = mergedMembers.get(membership);
-@@ -505,7 +516,7 @@
+@@ -505,7 +530,7 @@
      room: here?.room ?? null, talking: here?.talking ?? null, priority: Boolean(here?.priority),
      // 正在旁听的频道:公开给所有人(被旁听的频道里看得到是谁在听)
      listening: here?.listening || [],
@@ -817,16 +1037,16 @@
      // 横向权限组 id(本社区);防间谍分桶时剔除看不到的密室组(见 privacyView)
      groups: member.groups || [],
      // 临时访客:界面打「临」标签并在悬停里给到期时间;绑定的频道 id 只给本人(见 snapshot)
-@@ -516,7 +527,7 @@
+@@ -516,7 +541,7 @@
  
  function sharedView(g) {
    const guild = guildView(g);
 -  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
-+  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), alertForward: alertForwardEnabled, siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
++  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), alertForward: alertForwardEnabled, roomLevels, siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
  }
  // 推送用:某社区的共享视图 + 按 id 查表(不下发),一次推送内浏览同一社区的连接共用
  export function sharedLookup(g) {
-@@ -542,10 +553,10 @@
+@@ -542,10 +567,10 @@
    return cache.get(key);
  }
  // 看不到的频道 id 也不能经旁听、喊话目标、频道监听来源漏出去
@@ -839,7 +1059,12 @@
    const { shared } = lookup;
    const { guild, rooms } = shared;
    // 临时访客:只下发绑定的 1 个频道(去掉上级关系)与此刻在该频道语音里的成员(另含本人),不下发权限组、旁听与管辖频道
-@@ -559,13 +570,15 @@
+@@ -555,17 +580,19 @@
+     if (!lookup.views.has(key)) {
+       const members = shared.members.filter(member => member.room === roomId || member.id === self.id)
+         .map(member => ({ ...member, groups: [], listening: [], scope: null, ...(talkRoom(member.talking) && talkRoom(member.talking) !== roomId && { talking: null }) }));
+-      lookup.views.set(key, { key, rooms: rooms.filter(room => room.id === roomId).map(room => ({ ...room, parent: undefined, listenFrom: undefined })), members, groups: [] });
++      lookup.views.set(key, { key, rooms: rooms.filter(room => room.id === roomId).map(room => ({ ...room, parent: undefined, path: undefined, listenFrom: undefined })), members, groups: [] });
      }
      return lookup.views.get(key);
    }
@@ -858,7 +1083,7 @@
    let view = lookup.views.get(key);
    if (view) return view;
    const seen = new Set(rooms.filter(room => canSeeRoom(self, room, guild, rooms)).map(room => room.id));
-@@ -573,7 +586,9 @@
+@@ -573,7 +600,9 @@
    const visibleRooms = rooms.filter(room => seen.has(room.id))
      .map(room => (room.listenFrom?.some(id => !seen.has(id)) ? { ...room, listenFrom: room.listenFrom.filter(id => seen.has(id)) } : room));
    // 看不到的密室组(只被看不到的隐藏频道引用、本人也不持有)不下发:组定义与成员身上的组 id 一并剔除,免得借组 id 推出密室与其成员
@@ -869,7 +1094,7 @@
    const hide = new Set([...lookup.secret].filter(id => !shown.has(id)));
    const members = shared.members.map(member => {
      // 不在语音里的、在看得到且窥视得到的频道里的照常;正在向本人听得到的频道说话(喊话、单向监听、旁听)且所在频道看得到的,保留说话态
-@@ -587,6 +602,35 @@
+@@ -587,13 +616,42 @@
    return view;
  }
  
@@ -905,7 +1130,15 @@
  // 日志涉及的频道(roomIds)与权限组(groupIds);写日志时其中有隐藏频道(含上级隐藏)或私密组就记 secret:
  // 这些频道 / 组以后被删了,无从判断查看者能否看到,带 secret 的日志就只给 OW 与站长
  export function logMeta(g, roomIds = [], groupIds = []) {
-@@ -649,7 +693,7 @@
+   const ids = [...new Set(roomIds.filter(Boolean))];
+   const secret = ids.some(id => {
+     const room = g.rooms.find(item => item.id === id);
+-    return Boolean(room && (room.hidden || g.rooms.find(item => item.id === room.parent)?.hidden));
++    return Boolean(room && hiddenIn(room, g.rooms));
+   }) || groupIds.some(id => isSecretGroup(id, g.rooms));
+   return { ...(ids.length && { roomIds: ids }), ...(groupIds.length && { groupIds: [...new Set(groupIds)] }), ...(secret && { secret: true }) };
+ }
+@@ -649,7 +707,7 @@
    // 跨社区浏览时另给 prioritySpeakers:语音所在社区里此刻我听得到的优先发言者(喊话 / 广播 / 开着优先发言的频道管理者),前端据此压低其余人的音量。
    // 只在跨社区时算(同社区时前端按成员表自己算),免得每次推送都给每个在线的人扫一遍在线表
    if (viewGuildId !== undefined && viewGuildId !== g.id) {
@@ -914,7 +1147,7 @@
      view.prioritySpeakers = [];
      for (const [id, other] of presence) {
        if (!other.talking || other.guildId !== g.id || id === userId) continue;
-@@ -660,9 +704,12 @@
+@@ -660,9 +718,12 @@
    }
    return view;
  }
@@ -929,19 +1162,19 @@
  export const canCreateGuild = user => Boolean(user && (user.superAdmin || allowUserCreateGuild()));
  
  // 同设备多号:只在本社区成员范围内,把用过同一设备(账号 devices 里的 SHA-256 指纹,空值不算)的成员并成连通分量,每组至少 2 人;
-@@ -695,16 +742,19 @@
+@@ -695,16 +756,19 @@
  // 快照:g 是正在浏览的社区。skip:推送时数据源没变的个人列表不再计算(调用方沿用上次的指纹)
  export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
    const { shared, publicById, ownById } = lookup;
 -  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
-+  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, alertForward: shared.alertForward, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
++  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, alertForward: shared.alertForward, roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
    const user = userById(id);
    // 临时访客本人的成员视图带上绑定的频道(共享规则据此只放行这 1 个频道)
    const self = ownById.get(id)?.temp ? { ...publicById.get(id), temp: ownById.get(id).temp } : publicById.get(id);
    const personal = { account: accountView(user), guilds: skip.guilds ? undefined : guildSummaries(id), voice: voiceOf(id, g?.id), superAdmin: Boolean(user?.superAdmin), canCreateGuild: canCreateGuild(user), now: Date.now() };
    // 不是该社区成员(一个社区都没加入,或在看还没加入的社区):只给公开资料与本人账号
 -  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
-+  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, alertForward: shared.alertForward, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
++  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, alertForward: shared.alertForward, roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
    const visibleRooms = skip.messages || new Set(shared.rooms.filter(room => canEnter(self, room, shared.guild, shared.rooms)).map(room => room.id));
    // 防间谍:本人看不到的频道与语音位置不下发
    const privacy = privacyView(self, lookup);
@@ -951,7 +1184,7 @@
    const messages = skip.messages ? undefined : g.messages.filter(item => visibleRooms.has(item.room));
    // 黑名单只给 MA 及以上看,不下发设备指纹与账号 id
    const bans = isGlobal(self?.role) && !skip.bans ? g.bans.map(banView) : undefined;
-@@ -721,7 +771,8 @@
+@@ -721,7 +785,8 @@
    const alerts = skip.alerts ? undefined : g.alerts.filter(alert => alertVisible(alert, self) && Date.now() - alert.at < 86_400_000).map(alert => alertView(alert, self));
    const webhooks = isGlobal(self?.role) ? (g.settings.webhooks || []).map(webhookView) : undefined;
    // 外部接口令牌只给 MA+,不下发哈希
@@ -961,16 +1194,16 @@
    // 同设备多号提示:只给本社区 MA+,只有成员 id
    const altUserIds = isGlobal(self?.role) ? altGroups(g).ids : undefined;
    return { ...shared, ...(privacy && { rooms: privacy.rooms, members: privacy.members, groups: privacy.groups }), member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
-@@ -729,7 +780,7 @@
+@@ -729,7 +794,7 @@
  
  export const sharedLists = ['members', 'rooms'];
  export const personalLists = ['messages', 'alerts', 'invites', 'bans', 'logs', 'guilds'];
 -export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'siteName', 'baseDomain', 'allowGuildSlug'];
-+export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', 'siteName', 'baseDomain', 'allowGuildSlug'];
++export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', 'roomLevels', 'siteName', 'baseDomain', 'allowGuildSlug'];
  export const personalFields = ['member', 'account', 'reads', 'webhooks', 'plugins', 'botTokens', 'altUserIds', 'voice', 'superAdmin', 'canCreateGuild'];
  // 存储层不可变更新:同一对象引用的序列化结果不变,按引用缓存,300 人时 notify() 不再重复序列化
  const jsonCache = new WeakMap();
-@@ -783,8 +834,11 @@
+@@ -783,8 +848,11 @@
    const g = spot && guildData(spot.guildId);
    const room = g?.rooms.find(item => item.id === spot.room);
    if (!room) return { room: null, members: [] };
@@ -983,7 +1216,7 @@
    return { room: room.name, members };
  }
  
-@@ -999,7 +1053,8 @@
+@@ -999,7 +1067,8 @@
  }
  export const alertFull = (alert, member) => alert.by === member.id || isGlobal(member.role);
  export function alertView(alert, self) {
@@ -995,7 +1228,7 @@
  // 下发给 MA+ 的外推地址:只给主机名与末 4 位,完整地址含密钥不出服务器
 --- a/server/integrations.mjs
 +++ b/server/integrations.mjs
-@@ -1,17 +1,32 @@
+@@ -1,17 +1,34 @@
  // 外部集成:EVE 同步与 SSO 回调、外部管理 Bot API(/api/v1/*)、一次性激活、外部接口令牌
 +// [fork 2026-12-03] 本文件在上游 v0.6.1 基础上做了修改（AGPL-3.0 §5 修改声明）：
 +//   开关 BOT_REMOVE_PROTECTED / BOT_DELETE_ORPHAN / BOT_ADOPT_ORPHAN / EVE_BIND_LOCKED / BOT_API_LOCAL_ONLY（默认全部关闭 = 与上游行为一致）；
@@ -1006,14 +1239,17 @@
 +//   新增端点 POST /api/v1/guild/owner（任命 OW，语义与界面 /api/guilds/transfer 完全一致，复用 rooms.mjs 的 transferOwner）；GET /api/v1/meta 多出 ownerId / manageProtected / tokenScopes。
 +//   所有受保护操作都要求开关打开 + 令牌有 members:admin（sync 另需该条显式 manageProtected:true），并写独立审计日志、给在线管理层发通知。
 +// [fork 2026-12 seat22-A] 开关 ALERT_FORWARD=1（默认关）：作战通知「外推」改由 SeAT 转发。GET /api/v1/meta 多出 alertForward；新增 GET /api/v1/alerts（ops:read）拉取勾了外推的通知。
++// [fork 2026-12 seat23] ROOM_LEVELS=3：CA / CA2 作用范围校验放宽、GET /api/v1/meta 多出 roomLevels、频道访问规则与受影响的移人按任意深度（AGPL-3.0 §5 修改声明）。
++// [fork 2026-12 seat24] LISTEN_MAX:频道「单向监听」来源个数上限可配置(默认 3)。/i18n.js 末尾按 listenMax !== 3 追加 err.listenLimit / app.room.listenFrom 的文案覆盖,默认环境下追加内容与现在逐字节一致(AGPL-3.0 §5 修改声明)。
  import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
  import { readFileSync } from 'node:fs';
  import * as eve from '../plugins/eve.mjs';
 -import { t } from '../public/i18n.js';
-+import { t, zh } from '../public/i18n.js';
- import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/model.js';
+-import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/model.js';
 -import { altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, notice, notify, origin, overlays, persistGuild, pickGuild, presence, publicMember, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, streams, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
-+import { alertForwardEnabled, altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
++import { t, zh } from '../public/i18n.js';
++import { activeSeconds, canHaveChildren, isGlobal, levelOf, maxGroups, roles, roomPath } from '../public/model.js';
++import { alertForwardEnabled, altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, listenMax, memberIn, memberMax, roomLevels, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
  import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
  import { publishAlert } from './alerts.mjs';
 -import { createTempLink, purgeGuildTemps, revokeTempLink } from './auth.mjs';
@@ -1031,7 +1267,7 @@
  const eveSystem = { id: null, name: 'EVE Online' };
  // 昵称全服唯一:重名时加 #2…#9 后缀;都被占用则返回 null
  // members:批量同步时同批里刚建 / 改名、还没写库的成员也算占用
-@@ -140,7 +155,7 @@
+@@ -140,7 +157,7 @@
        next = result.next;
      } else {
        if (cfg.authority !== 'builtin') eveFail('externalOnly');
@@ -1040,7 +1276,7 @@
        if (banned(g, holderUser.name, pending.device, holderUser.id, holderUser.devices, holderUser.identities)) eveFail('banned');
        const hit = eve.evaluate(cfg, [identity], g.rooms);
        if (!hit && cfg.unmatched !== 'guest') eveFail('notAllowed');
-@@ -154,7 +169,7 @@
+@@ -154,7 +171,7 @@
    }
    // 新账号:外部接管模式不自动建号;内置规则模式按规则给身份,陌生人按策略拒绝或设为游客
    if (cfg.authority !== 'builtin') eveFail('externalOnly');
@@ -1049,7 +1285,7 @@
    const hit = eve.evaluate(cfg, [identity], g.rooms);
    if (!hit && cfg.unmatched !== 'guest') eveFail('notAllowed');
    const base = cfg.syncNickname ? eve.nickname(identity) : [...character.name].slice(0, 128).join('');
-@@ -176,21 +191,75 @@
+@@ -176,21 +193,92 @@
  }, Number(process.env.EVE_SYNC_MS) || 3_600_000).unref();
  
  // ===== 外部管理 Bot API(/api/v1/*):Bearer 令牌鉴权,供 Alliance Auth、SeAT、Neucore 等外部系统调用 =====
@@ -1094,7 +1330,24 @@
 +    'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
 +    'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT)." },
 +};
-+const forkStringsSnippet = `\n// [fork] seat13 的界面文案\n{ Object.assign(zh, ${JSON.stringify(forkStrings.zh)}); Object.assign(en, ${JSON.stringify(forkStrings.en)}); }\n`;
++// [fork] LISTEN_MAX 的界面文案:只有上限不是默认的 3 时才追加覆盖(默认环境下 forkStringsSnippet 的输出与现在逐字节一致)。
++// 数字写死在上游 i18n/server.js 的 err.listenLimit 与 i18n/app.js 的 app.room.listenFrom(CRLF 大文件,不整文件覆盖),这里照现有 seat13 的做法按需覆盖。
++// 标点沿用上游:zh 用半角逗号与括号;不限(0 / unlimited / infinite)时去掉数字、措辞换成「不限 / any number」
++const listenMaxStrings = (() => {
++  if (listenMax === 3) return { zh: {}, en: {} };
++  const n = Number.isFinite(listenMax) ? listenMax : null;
++  return {
++    zh: {
++      'err.listenLimit': n ? `监听频道最多 ${n} 个,旁听最多 2 个。` : '监听频道不限个数,旁听最多 2 个。',
++      'app.room.listenFrom': n ? `单向监听其他频道(最多 ${n} 个)` : '单向监听其他频道',
++    },
++    en: {
++      'err.listenLimit': n ? `A channel can listen to up to ${n} channels; you can monitor up to 2.` : 'A channel can listen to any number of channels; you can monitor up to 2.',
++      'app.room.listenFrom': n ? `Listen to other channels (up to ${n})` : 'Listen to other channels',
++    },
++  };
++})();
++const forkStringsSnippet = `\n// [fork] seat13 的界面文案\n{ Object.assign(zh, ${JSON.stringify({ ...forkStrings.zh, ...listenMaxStrings.zh })}); Object.assign(en, ${JSON.stringify({ ...forkStrings.en, ...listenMaxStrings.en })}); }\n`;
 +export const i18nSnippet = roleNames => roleLabelsSnippet(roleNames) + forkStringsSnippet;
 +export function roleLabelsSnippet(roleNames) {
 +  const labels = {};
@@ -1127,7 +1380,7 @@
  // Bot 看到的黑名单条目:不含设备指纹
  const botBan = ban => ({ id: ban.id, name: ban.name, userId: ban.userId || null, externalIds: ban.externalIds || [], reason: ban.reason || '', by: ban.by || '', at: ban.at });
  
-@@ -224,6 +293,7 @@
+@@ -224,6 +312,7 @@
  
  // 仅认 Authorization: Bearer;按令牌限流;最近使用时间距上次记录超过 5 分钟才写库
  function botAuth(req) {
@@ -1135,7 +1388,7 @@
    const raw = /^Bearer (\S+)$/.exec(req.headers.authorization || '')?.[1];
    const hash = raw && Buffer.from(digest(raw));
    let g;
-@@ -263,12 +333,19 @@
+@@ -263,16 +352,23 @@
  
  // 单条成员同步的校验与计算(sync 与 sync-batch 共用):在工作副本 members 上算出结果,不写库、不推送;不合法直接 reject。
  // 批量时逐条调用,后一条看得到前一条刚建 / 改的成员(同批重名、重复外部身份不会撞库)
@@ -1157,7 +1410,12 @@
    let scope;
    if (roles[input.role].scoped) {
      const room = g.rooms.find(item => item.id === input.scope);
-@@ -282,29 +359,48 @@
+-    if (!room || (input.role === 'ca') !== !room.parent) reject(400, input.role === 'ca' ? 'err.caScope' : 'err.ca2Scope');
++    if (!room || (input.role === 'ca' ? !canHaveChildren(room, roomLevels) : !room.parent)) reject(400, input.role === 'ca' ? 'err.caScope' : 'err.ca2Scope');
+     scope = room.id;
+   }
+   const given = input.identities === undefined ? null : botIdentities(input.identities);
+@@ -282,29 +378,48 @@
      if (!Array.isArray(input.groups) || input.groups.length > maxGroups || input.groups.some(id => !(g.settings.groups || []).some(group => group.id === id))) reject(400, 'err.params');
      groups = [...new Set(input.groups)];
    }
@@ -1210,7 +1468,7 @@
    let next = guarded ? { ...existing } : { ...existing, role: input.role, scope };
    if (groups) next.groups = groups.length ? groups : undefined;
    // 还加入了别的社区(或是站长)的账号:只改本社区的身份,不动全局的昵称与外部身份
-@@ -314,11 +410,13 @@
+@@ -314,11 +429,13 @@
    const roleChanged = next.role !== existing.role || next.scope !== existing.scope;
    const removed = (existing.groups || []).filter(id => !next.groups?.includes(id));
    const groupsChanged = removed.length > 0 || (next.groups || []).some(id => !existing.groups?.includes(id));
@@ -1226,7 +1484,7 @@
  }
  // 同步写库之后的善后(只管本社区的语音):降为游客按游客处理;身份变了或被撤了组,收回说话态;已无权留在当前频道的移回接待频道
  function afterSync(g, results) {
-@@ -333,6 +431,23 @@
+@@ -333,6 +450,23 @@
    if (evict.length) evictUnwelcome(g, evict);
  }
  
@@ -1250,7 +1508,7 @@
  async function botRoute(req, res, path, searchParams, { token, g }) {
    const need = scope => token.scopes.includes(scope) || reject(403, 'err.botScope');
    const actor = { id: null, name: token.name, botId: token.id };
-@@ -354,11 +469,44 @@
+@@ -354,11 +488,46 @@
      const guild = guildView(g);
      return reply(res, 200, {
        guild: { name: guild.name, number: guild.number, reception: guild.reception, lang: guild.lang, timeZone: guild.timeZone },
@@ -1265,6 +1523,8 @@
 +      tokenScopes: token.scopes,
 +      // [fork] ALERT_FORWARD 是否打开(供 SeAT 插件决定要不要拉取作战通知外推)
 +      alertForward: alertForwardEnabled,
++      // [fork] ROOM_LEVELS(供 SeAT 插件决定 CA 作用范围可选哪些层级)
++      roomLevels,
      });
    }
 +  // [fork] ALERT_FORWARD=1 时,SeAT 插件拉取「勾了外推」的作战通知转发的 QQ 群(ops:read)。
@@ -1296,7 +1556,7 @@
    if (req.method === 'GET' && path === '/api/v1/members') {
      need('members:read');
      const provider = searchParams.get('provider');
-@@ -367,7 +515,10 @@
+@@ -367,7 +536,10 @@
      // 可叠加的过滤:online=1 只要在线的;room=<频道 id> 只要此刻在该语音频道里的(频道不存在时为空)
      const online = ['1', 'true'].includes(searchParams.get('online'));
      const room = searchParams.get('room');
@@ -1307,7 +1567,7 @@
        .filter(member => (!online || member.online) && (room === null || member.room === room));
      return reply(res, 200, { members: list });
    }
-@@ -394,18 +545,52 @@
+@@ -394,18 +566,52 @@
      const picked = since === null ? sorted.slice(-limit).reverse() : sorted.filter(log => log.at > since).slice(0, limit);
      return reply(res, 200, { logs: picked.map(({ id, at, actor, actorName, actionCode, action, targetName, detail }) => ({ id, at, actor, actorName, actionCode, action, targetName, detail })) });
    }
@@ -1361,7 +1621,7 @@
      notify();
      return reply(res, 200, { ok: true });
    }
-@@ -434,13 +619,64 @@
+@@ -434,13 +640,64 @@
    if (req.method !== 'POST') reject(404, 'err.notFound');
    // 批量同步放宽到 256 KB(100 人的身份列表),其余接口仍是默认 32 KB
    const input = await body(req, path === '/api/v1/members/sync-batch' ? 262_144 : 32_768);
@@ -1392,7 +1652,7 @@
 +    const hasSee = Boolean(next.seeMinRole || next.seeGroups?.length);
 +    const hasEnter = Boolean(next.minRole || next.allowedGroups?.length);
 +    const restricted = hasSee || hasEnter || Boolean(next.peekMinRole || next.peekGroups?.length);
-+    if (restricted && (room.id === reception.id || room.id === reception.parent)) reject(400, 'err.reception');
++    if (restricted && (room.id === reception.id || roomPath(reception).includes(room.id))) reject(400, 'err.reception');
 +    // 设了「可见」规则就必须隐藏；隐藏必须有依据（进入或可见规则）；两者都没有就不隐藏
 +    if (input.hidden === false && hasSee) reject(400, 'err.params');
 +    if (input.hidden === true && !hasSee && !hasEnter) reject(400, 'err.hiddenNeedRole');
@@ -1400,8 +1660,8 @@
 +    const sig = item => JSON.stringify([item.minRole, item.allowedGroups, item.seeMinRole, item.seeGroups, item.peekMinRole, item.peekGroups, Boolean(item.hidden)]);
 +    if (sig(next) !== sig(room)) {
 +      persistGuild(g, withLog({ ...g, rooms: g.rooms.map(item => (item.id === room.id ? next : item)) }, actor, 'log.editRoom', { name: next.name }));
-+      // 规则变了：本频道及其二级频道里已无权留下的人移回接待频道（与网页里改频道权限一致）
-+      const affected = new Set([room.id, ...g.rooms.filter(item => item.parent === room.id).map(item => item.id)]);
++      // 规则变了：本频道及其全部下级里已无权留下的人移回接待频道（与网页里改频道权限一致）
++      const affected = new Set([room.id, ...g.rooms.filter(item => roomPath(item).includes(room.id)).map(item => item.id)]);
 +      evictUnwelcome(g, [...presence].filter(([, spot]) => affected.has(spot.room)).map(([id]) => id));
 +      notify();
 +    }
@@ -1429,7 +1689,7 @@
        if (result.created) return reply(res, 201, { member: botMember(result.member), created: true });
        return reply(res, 200, { member: botMember(result.member), created: false, protected: result.guarded, ...(result.shared && { sharedAccount: true }) });
      }
-@@ -452,7 +688,7 @@
+@@ -452,7 +709,7 @@
        const done = [];
        const results = input.members.map((item, index) => {
          try {
@@ -1438,7 +1698,7 @@
            members = result.members;
            done.push(result);
            return { index, ok: true, created: result.created, protected: Boolean(result.guarded), ...(result.shared && { sharedAccount: true }), member: result.member };
-@@ -465,21 +701,96 @@
+@@ -465,21 +722,96 @@
        const latest = new Map(members.map(member => [member.id, member]));
        const created = done.filter(result => result.created).length;
        const roleChanges = new Set(done.filter(result => result.roleChanged).map(result => result.member.id)).size;
@@ -1538,7 +1798,7 @@
          notify();
          return reply(res, 201, { ban: botBan(ban), created: true });
        };
-@@ -517,6 +828,40 @@
+@@ -517,6 +849,40 @@
        notify();
        return reply(res, 200, { url: `${base}/api/auth/activate?token=${raw}`, expiresAt });
      }
@@ -1579,7 +1839,7 @@
      case '/api/v1/temp-links': {
        need('members:write');
        const link = createTempLink(g, actor, input);
-@@ -534,6 +879,23 @@
+@@ -534,6 +900,23 @@
        const alert = publishAlert(g, actor, { ...input, scope: input.scope ?? { type: 'all' } }, true, base);
        return reply(res, 201, { alert: alert.id });
      }
@@ -1603,7 +1863,7 @@
      default:
        reject(404, 'err.notFound');
    }
-@@ -639,9 +1001,10 @@
+@@ -639,9 +1022,10 @@
  };
  
  export const routes = {
@@ -1617,7 +1877,7 @@
      const list = g.settings.botTokens || [];
      const save = (botTokens, code, name) => persistGuild(g, withLog({ ...g, settings: { ...g.settings, botTokens } }, actor, code, null, name));
      if (input.revoke !== undefined) {
-@@ -663,6 +1026,7 @@
+@@ -663,6 +1047,7 @@
    },
    '/api/account/eve': ({ input, actor, g }) => {
      // 本人管理已绑定的 EVE 角色:设为主角色 / 解绑
@@ -1625,6 +1885,15 @@
      const list = actor.identities || [];
      const target = list.find(item => item.provider === 'eve' && item.id === String(input.id));
      if (!target) reject(404, 'err.eveCharacter');
+@@ -697,7 +1082,7 @@
+       if (!item || typeof item !== 'object') reject(400, 'err.params');
+       const role = pick(item.role, ['member', 'vip', 'guest', 'ca']);
+       const scope = role === 'ca' ? item.scope : undefined;
+-      if (role === 'ca' && !g.rooms.some(room => room.id === scope && !room.parent)) reject(400, 'err.eveScope');
++      if (role === 'ca' && !g.rooms.some(room => room.id === scope && canHaveChildren(room, roomLevels))) reject(400, 'err.eveScope');
+       return { type: pick(item.type, ['corp', 'alliance']), id: digits(item.id), name: text(item.name, 64), ticker: text(item.ticker, 8), role, ...(scope && { scope }) };
+     };
+     const scopeMode = pick(input.scopeMode, ['corp', 'alliance']);
 --- a/server.mjs
 +++ b/server.mjs
 @@ -1,9 +1,10 @@
@@ -1940,24 +2209,30 @@
 +}
 --- a/server/rooms.mjs
 +++ b/server/rooms.mjs
-@@ -4,12 +4,13 @@
+@@ -1,15 +1,18 @@
+ // 频道与语音:成员资料、进出频道、说话、马甲、频道管理、社区资料、麦序、管理操作、转发接入与直连信令;单服多社区管理与站长管理面板
++// [fork seat23] ROOM_LEVELS=3 支持三级频道、ROOM_MAX 频道数上限、名称唯一性放宽为「同一上级下不重名」、CA 管 scope 及全部下级、连带删除 / 隐藏 / 喊话 / 禁言按任意深度(AGPL-3.0 §5 修改声明)
++// [fork seat24] LISTEN_MAX:频道「单向监听」来源个数上限改成可配置(默认 3 与上游一致;/api/room-settings 的校验用 core.mjs 导出的 listenMax,个人旁听上限 2 不动)。(AGPL-3.0 §5 修改声明)
+ import { randomBytes, randomUUID } from 'node:crypto';
+ import { createReadStream, statSync, unlink } from 'node:fs';
  import { tmpdir } from 'node:os';
  import { basename, join } from 'node:path';
  import { t, termFor } from '../public/i18n.js';
 -import { canAssignGroup, canManageGroups, canSeeRoom, canUseNameColor, maxGroups, dmPolicies, localizedInitialRooms, nameColors, visibilityRoles } from '../public/model.js';
+-import { assignable, canChangeRole, canDeleteRoom, canEnter, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canSetListenFrom, canShout, canShoutTo, canSpeakIn, defaultMicTime, guestCanTalk, isGlobal, isMutedIn, manages, modes, rank, roles } from '../public/model.js';
 +import { canAssignGroup, canManageGroups, canSeeRoom, canUseNameColor, hasSeeRule, maxGroups, dmPolicies, localizedInitialRooms, nameColors, visibilityRoles } from '../public/model.js';
- import { assignable, canChangeRole, canDeleteRoom, canEnter, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canSetListenFrom, canShout, canShoutTo, canSpeakIn, defaultMicTime, guestCanTalk, isGlobal, isMutedIn, manages, modes, rank, roles } from '../public/model.js';
++import { assignable, canChangeRole, canDeleteRoom, canEnter, canHaveChildren, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canSetListenFrom, canShout, canShoutTo, canSpeakIn, defaultMicTime, guestCanTalk, hiddenIn, isGlobal, isMutedIn, manages, modes, rank, roles, roomPath } from '../public/model.js';
  import { findInvite, newMembership, smtpConfig, useInvite, validEmail } from './auth.mjs';
 -import { afkConfig, backupStatus, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
 -import { routeVoice, sfuLocalOnly, sfuOffer, sfuSend, sfuStatus, voiceProbe, voiceRouteKeys, voiceSlots } from './sfu.mjs';
-+import { afkConfig, backupStatus, memberMax, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
++import { afkConfig, backupStatus, listenMax, memberMax, roomLevels, roomMax, banned, guarded, baseDomain, domainPattern, envBaseDomain, canCreateGuild, clearTalk, currentSmtpInfo, data, defaultGuildId, recentErrors, runBackupNow, sendSystemMail, sfuSlots, turnInfo, evictUnwelcome, finishKick, guildData, guildIdsOf, isMemberOf, memberIn, notify, openView, persistGuild, persistUser, placeIn, purgeTemps, logMeta, uniqueGuildNumber, flushPendingNotify, guildLang, guildView, guildZone, leaveRoom, limitMember, notice, overlays, persist, presence, queueOf, queues, receptionRoom, registerLimiter, reject, reply, roomBanMs, roomBans, roomView, sfuBin, slotHoldMs, startHead, store, streams, tell, termParams, text, userById, withLog } from './core.mjs';
 +import { entrySdp, routeVoice, sfuLocalOnly, sfuOffer, sfuSend, sfuStatus, voiceProbe, voiceRouteKeys, voiceSlots } from './sfu.mjs';
  import { smtpInfo } from './smtp.mjs';
 +import { connectionLogEnabled, lastConnection, listConnections, noteConnection } from './connections.mjs';
  
  const signalAttempts = registerLimiter(new Map(), 10_000);
  const voiceOfferAttempts = registerLimiter(new Map(), 60_000);
-@@ -55,10 +56,32 @@
+@@ -55,10 +58,32 @@
  }
  const groupNames = (g, ids) => ids.map(id => g.settings.groups.find(group => group.id === id).name).join('、');
  
@@ -1991,7 +2266,7 @@
      if (data.users.some(item => item.id !== actor.id && item.name.toLowerCase() === name.toLowerCase())) reject(409, 'err.nicknameTaken');
      if (name !== actor.name && guildIdsOf(actor.id).some(id => banned(guildData(id), name, null))) reject(403, 'err.nickname');
      const tags = Array.isArray(input.tags) ? [...new Set(input.tags.map(tag => text(tag, 8)).filter(Boolean))].slice(0, 5) : [];
-@@ -77,6 +100,8 @@
+@@ -77,6 +102,8 @@
      if (room && !canSeeRoom(actor, room, guild, g.rooms)) reject(404, 'err.roomMissing');
      if (room && !canEnter(actor, room, guild, g.rooms)) {
        if (guild.guestsReceptionOnly && actor.role === 'guest' && room.id !== guild.reception) reject(403, 'err.guestReception');
@@ -2000,7 +2275,7 @@
        reject(403, 'err.roomRole', { room: room.name, role: { code: roles[room.minRole].name } });
      }
      const ban = roomBans.get(actor.id);
-@@ -95,12 +120,13 @@
+@@ -95,12 +122,13 @@
        if (!guestCanTalk(actor, input.target === 'current' && room ? roomView(room) : null)) reject(403, 'err.guestListen');
        // 分层喊话(branch:<顶级频道>):CA 向自己管辖的频道喊话时,在该频道被禁言也不行
        const branch = typeof input.target === 'string' && input.target.startsWith('branch:') && g.rooms.find(item => item.id === input.target.slice(7));
@@ -2018,20 +2293,121 @@
        if (aimed && !canSeeRoom(actor, aimed, guildView(g), g.rooms)) reject(404, 'err.targetRoom');
      }
      // 记录开口时间,转发槽位按先开口者优先
-@@ -413,9 +439,10 @@
+@@ -147,7 +175,8 @@
+     let scope;
+     if (roles[input.role].scoped) {
+       const room = g.rooms.find(item => item.id === input.scope);
+-      if (!room || (input.role === 'ca') !== !room.parent) reject(400, input.role === 'ca' ? 'err.caScope' : 'err.ca2Scope');
++      // CA 的 scope 须还能再挂子频道(两级时即顶级,三级时第 1、2 级都行);CA2 的 scope 须有上级(第 2 或第 3 级)
++      if (!room || (input.role === 'ca' ? !canHaveChildren(room, roomLevels) : !room.parent)) reject(400, input.role === 'ca' ? 'err.caScope' : 'err.ca2Scope');
+       if (!manages(actor, room)) reject(403, 'err.assignScope');
+       scope = room.id;
+     }
+@@ -223,8 +252,9 @@
+       const room = g.rooms.find(item => item.id === input.delete);
+       const parentRoom = g.rooms.find(item => item.id === room?.parent);
+       const reception = receptionRoom(g);
+-      if (!canDeleteRoom(actor, room, parentRoom, room?.id === reception.id || room?.id === reception.parent)) reject(403, 'err.deleteRoom');
+-      const deletedRooms = g.rooms.filter(item => item.id === room.id || item.parent === room.id);
++      if (!canDeleteRoom(actor, room, parentRoom, room?.id === reception.id || roomPath(reception).includes(room?.id))) reject(403, 'err.deleteRoom');
++      // 删除该频道及其全部下级(任意深度)
++      const deletedRooms = g.rooms.filter(item => item.id === room.id || roomPath(item).includes(room.id));
+       // 隐藏密室(含删上级时连带的隐藏二级频道)只有看得到它的人能删
+       if (deletedRooms.some(item => !canSeeRoom(actor, item, guildView(g), g.rooms))) reject(403, 'err.deleteRoom');
+       const deleted = new Set(deletedRooms.map(item => item.id));
+@@ -261,14 +291,15 @@
+       }
+       return;
+     }
+-    const parent = input.parent ? g.rooms.find(item => item.id === input.parent && !item.parent) : null;
++    const parent = input.parent ? g.rooms.find(item => item.id === input.parent && canHaveChildren(item, roomLevels)) : null;
+     if (input.parent && !parent) reject(400, 'err.parentRoom');
+     if (parent ? !manages(actor, parent) || !canSeeRoom(actor, parent, guildView(g), g.rooms) : !canShout(actor.role)) reject(403, 'err.createRoom');
+     const name = text(input.name, 24);
+     const description = text(input.description, 80);
+     if (!name) reject(400, 'err.enterRoomName');
+     const minRole = Object.hasOwn(roles, input.minRole) && input.minRole !== 'guest' ? input.minRole : undefined;
+-    if (g.rooms.length >= 40 || g.rooms.some(room => room.name === name)) reject(409, 'err.roomLimit');
++    // 频道数上限用 ROOM_MAX;名称唯一性放宽为「同一上级之下不重名」(顶级频道之间不重名)
++    if (g.rooms.length >= roomMax || g.rooms.some(room => room.name === name && (room.parent ?? null) === (parent?.id ?? null))) reject(409, 'err.roomLimit');
+     // 隐藏频道:须设了进入权限;创建者自己须看得到它(MA 不能建 VP / OW 级密室把自己锁在外面)
+     if (input.hidden !== undefined && typeof input.hidden !== 'boolean') reject(400, 'err.params');
+     // 频道权限组(可选):设了组的频道也可以直接隐藏,不必另设进入权限
+@@ -276,7 +307,9 @@
+     if (input.hidden && !minRole && !allowedGroups.length) reject(400, 'err.hiddenNeedRole');
+     // 按组隐藏(隐藏 + 权限组)只有 OW / VP / 站长能开,免得 MA 给自己贴个普通组就建出把 VP 锁在外面的地下密室
+     if (input.hidden && allowedGroups.length && !canManageGroups(actor) && !user.superAdmin) reject(403, 'err.groupPermission');
+-    const room = { id: randomUUID(), num: Math.max(1000, ...g.rooms.map(item => item.num || 0)) + 1, name, description, parent: parent?.id, mode: 'free', minRole, ...(allowedGroups.length && { allowedGroups }), ...(input.hidden && { hidden: true }) };
++    // path 只在第 3 级写入(第 2 级不存,保证 ROOM_LEVELS=2 时与上游逐字节一致)
++    const path = parent ? [...roomPath(parent), parent.id] : undefined;
++    const room = { id: randomUUID(), num: Math.max(1000, ...g.rooms.map(item => item.num || 0)) + 1, name, description, parent: parent?.id, mode: 'free', minRole, ...(path && path.length > 1 && { path }), ...(allowedGroups.length && { allowedGroups }), ...(input.hidden && { hidden: true }) };
+     if (room.hidden && !canSeeRoom(actor, room, guildView(g), g.rooms)) reject(403, 'err.manageRoom');
+     const details = [...(allowedGroups.length ? [{ code: 'log.roomGroups', params: { value: groupNames(g, allowedGroups) } }] : []), ...(room.hidden ? [{ code: 'log.roomHiddenOn' }] : [])];
+     persistGuild(g, withLog({ ...g, rooms: [...g.rooms, room] }, actor, 'log.createRoom', { name }, details.length ? details : '', {}, logMeta({ ...g, rooms: [...g.rooms, room] }, [room.id], allowedGroups)));
+@@ -306,8 +339,8 @@
+       settings.termEn = termEn;
+     }
+     if (input.reception !== undefined) {
+-      // 隐藏频道下的二级频道也不能当接待频道(游客看不到它)
+-      if (!g.rooms.some(room => room.id === input.reception && ((!room.minRole && !room.allowedGroups?.length) || room.id === g.settings.reception) && !g.rooms.find(item => item.id === room.parent)?.hidden)) reject(400, 'err.reception');
++      // 隐藏频道(含任一上级隐藏)之下的频道不能当接待频道(游客看不到它)
++      if (!g.rooms.some(room => room.id === input.reception && ((!room.minRole && !room.allowedGroups?.length) || room.id === g.settings.reception) && !hiddenIn(room, g.rooms))) reject(400, 'err.reception');
+       settings.reception = input.reception;
+     }
+     if (typeof input.guestsReceptionOnly === 'boolean') settings.guestsReceptionOnly = input.guestsReceptionOnly;
+@@ -339,7 +372,7 @@
+       settings.afkMinutes = input.afkMinutes;
+     }
+     if (input.afkRoomId !== undefined) {
+-      const room = input.afkRoomId === '' ? null : g.rooms.find(item => item.id === input.afkRoomId && !item.hidden && !g.rooms.find(parent => parent.id === item.parent)?.hidden);
++      const room = input.afkRoomId === '' ? null : g.rooms.find(item => item.id === input.afkRoomId && !hiddenIn(item, g.rooms));
+       if (input.afkRoomId !== '' && !room) reject(400, 'err.afkRoom');
+       if (input.afkRoomId !== (g.settings.afkRoomId || '') && room) changes.push({ code: 'log.afkRoom', params: { value: room.name } });
+       settings.afkRoomId = input.afkRoomId;
+@@ -413,9 +446,10 @@
      }
      // 隐藏频道:须设了进入权限或权限组,且不是接待频道;两者都清空时自动取消隐藏;改完后操作者自己须仍看得到它
      if (input.hidden !== undefined && typeof input.hidden !== 'boolean') reject(400, 'err.params');
 -    if (input.hidden === true && ((!next.minRole && !next.allowedGroups) || room.id === receptionRoom(g).id || room.id === receptionRoom(g).parent)) reject(400, 'err.hiddenNeedRole');
 +    // [fork] 设了「可见」规则（seeMinRole / seeGroups）的频道也算有隐藏依据；改进入规则时不要把它误取消隐藏
-+    if (input.hidden === true && ((!next.minRole && !next.allowedGroups && !hasSeeRule(next)) || room.id === receptionRoom(g).id || room.id === receptionRoom(g).parent)) reject(400, 'err.hiddenNeedRole');
++    if (input.hidden === true && ((!next.minRole && !next.allowedGroups && !hasSeeRule(next)) || room.id === receptionRoom(g).id || roomPath(receptionRoom(g)).includes(room.id))) reject(400, 'err.hiddenNeedRole');
      if (input.hidden !== undefined) next.hidden = input.hidden || undefined;
 -    if (!next.minRole && !next.allowedGroups) next.hidden = undefined;
 +    if (!next.minRole && !next.allowedGroups && !hasSeeRule(next)) next.hidden = undefined;
      const groupsChanged = (next.allowedGroups || []).join() !== (room.allowedGroups || []).join();
      // 按组隐藏只有 OW / VP / 站长能开或改:给设了组的频道开隐藏,或改动隐藏频道的权限组
      if (!canManageGroups(actor) && !user.superAdmin && ((next.hidden && next.allowedGroups && !room.hidden) || ((next.hidden || room.hidden) && groupsChanged))) reject(403, 'err.groupPermission');
-@@ -560,7 +587,14 @@
+@@ -423,15 +457,15 @@
+     if (input.name !== undefined) {
+       const name = text(input.name, 24);
+       if (!name) reject(400, 'err.roomName');
+-      if (g.rooms.some(item => item.id !== room.id && item.name === name)) reject(409, 'err.roomDuplicate');
++      if (g.rooms.some(item => item.id !== room.id && item.name === name && (item.parent ?? null) === (room.parent ?? null))) reject(409, 'err.roomDuplicate');
+       next.name = name;
+     }
+     if (input.description !== undefined) next.description = text(input.description, 80);
+     const changes = [];
+-    // 单向监听其他频道(最多 3 个):本频道的人听得到来源频道的本频道讲话;须同时管理两边,只在转发模式下可设(清空不限)
++    // 单向监听其他频道(最多 listenMax 个,默认 3):本频道的人听得到来源频道的本频道讲话;须同时管理两边,只在转发模式下可设(清空不限)
+     if (input.listenFrom !== undefined) {
+       const sources = Array.isArray(input.listenFrom) ? [...new Set(input.listenFrom)] : null;
+-      if (!sources || sources.length > 3) reject(400, 'err.listenLimit');
++      if (!sources || sources.length > listenMax) reject(400, 'err.listenLimit');
+       if (sources.length && !sfuBin) reject(409, 'err.listenNeedSfu');
+       const sourceRooms = sources.map(id => g.rooms.find(item => item.id === id));
+       if (sourceRooms.some(source => !canSetListenFrom(actor, room, source) || !canSeeRoom(actor, source, guild, g.rooms))) reject(403, 'err.listenDenied');
+@@ -456,8 +490,8 @@
+     // 日志按改前改后都算:改名前是隐藏频道的,频道日后被删也只给 OW 看
+     const meta = logMeta({ ...g, rooms }, [room.id, ...(next.listenFrom || []), ...(room.listenFrom || [])], [...(next.allowedGroups || []), ...(room.allowedGroups || [])]);
+     persistGuild(g, changes.length ? withLog({ ...g, rooms }, actor, 'log.editRoom', { name: next.name }, changes, {}, { ...meta, ...(room.hidden && { secret: true }) }) : { ...g, rooms });
+-    // 改了进入权限或隐藏:本频道与其二级频道里已无权留下的人移回接待频道
+-    const affected = new Set([room.id, ...(next.hidden || room.hidden ? g.rooms.filter(item => item.parent === room.id).map(item => item.id) : [])]);
++    // 改了进入权限或隐藏:本频道与其全部下级(任意深度)里已无权留下的人移回接待频道
++    const affected = new Set([room.id, ...(next.hidden || room.hidden ? g.rooms.filter(item => roomPath(item).includes(room.id)).map(item => item.id) : [])]);
+     if (next.minRole !== room.minRole || groupsChanged || Boolean(next.hidden) !== Boolean(room.hidden)) evictUnwelcome(g, [...presence].filter(([, spot]) => affected.has(spot.room)).map(([id]) => id));
+   },
+   '/api/queue': ({ input, actor, g }) => {
+@@ -560,7 +594,14 @@
        finishKick(g, subject, actor);
      } else reject(400, 'err.modAction');
    },
@@ -2047,7 +2423,7 @@
      if (!sfuBin) reject(404, 'err.action');
      if (!current) reject(409, 'err.joinVoice');
      if (typeof input.sdp !== 'string' || !input.sdp.startsWith('v=0')) reject(400, 'err.signal');
-@@ -575,7 +609,10 @@
+@@ -575,7 +616,10 @@
      voiceSlots.delete(actor.id);
      voiceRouteKeys.delete(actor.id);
      routeVoice();
@@ -2059,7 +2435,7 @@
    },
    '/api/signal': ({ res, input, actor, current, g }) => {
      const peer = g.members.find(item => item.id === input.to);
-@@ -630,7 +667,7 @@
+@@ -630,7 +674,7 @@
      if (!memberIn(g.id, user.id)) {
        // 按账号、昵称、当前设备与该账号用过的全部设备查本社区黑名单:同一账号改名换设备也进不来
        if (banned(g, user.name, device, user.id, user.devices, user.identities)) reject(403, 'err.banned', termParams(g.settings));
@@ -2068,7 +2444,7 @@
        persist({ ...data, memberships: [...data.memberships, newMembership(g.id, user.id, entry ? entry.role || 'member' : 'guest')], invites: useInvite(data.invites, entry) });
      }
      persistUser(user.id, { lastGuildId: g.id });
-@@ -692,20 +729,8 @@
+@@ -692,20 +736,8 @@
      // 临时访客到期即被删除,不能接手社区
      if (!subject || subject.temp) reject(400, 'err.transferTarget');
      if (subject.role === 'owner') reject(400, 'err.alreadyOwner');

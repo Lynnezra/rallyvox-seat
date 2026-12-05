@@ -8,12 +8,14 @@
 //   新增端点 POST /api/v1/guild/owner（任命 OW，语义与界面 /api/guilds/transfer 完全一致，复用 rooms.mjs 的 transferOwner）；GET /api/v1/meta 多出 ownerId / manageProtected / tokenScopes。
 //   所有受保护操作都要求开关打开 + 令牌有 members:admin（sync 另需该条显式 manageProtected:true），并写独立审计日志、给在线管理层发通知。
 // [fork 2026-12 seat22-A] 开关 ALERT_FORWARD=1（默认关）：作战通知「外推」改由 SeAT 转发。GET /api/v1/meta 多出 alertForward；新增 GET /api/v1/alerts（ops:read）拉取勾了外推的通知。
+// [fork 2026-12 seat23] ROOM_LEVELS=3：CA / CA2 作用范围校验放宽、GET /api/v1/meta 多出 roomLevels、频道访问规则与受影响的移人按任意深度（AGPL-3.0 §5 修改声明）。
+// [fork 2026-12 seat24] LISTEN_MAX:频道「单向监听」来源个数上限可配置(默认 3)。/i18n.js 末尾按 listenMax !== 3 追加 err.listenLimit / app.room.listenFrom 的文案覆盖,默认环境下追加内容与现在逐字节一致(AGPL-3.0 §5 修改声明)。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
 import { t, zh } from '../public/i18n.js';
-import { activeSeconds, isGlobal, levelOf, maxGroups, roles } from '../public/model.js';
-import { alertForwardEnabled, altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
+import { activeSeconds, canHaveChildren, isGlobal, levelOf, maxGroups, roles, roomPath } from '../public/model.js';
+import { alertForwardEnabled, altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, listenMax, memberIn, memberMax, roomLevels, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
 import { createTempLink, hashPassword, purgeGuildTemps, revokeTempLink, usernamePattern, validPassword } from './auth.mjs';
@@ -231,7 +233,24 @@ const forkStrings = {
     'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
     'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT)." },
 };
-const forkStringsSnippet = `\n// [fork] seat13 的界面文案\n{ Object.assign(zh, ${JSON.stringify(forkStrings.zh)}); Object.assign(en, ${JSON.stringify(forkStrings.en)}); }\n`;
+// [fork] LISTEN_MAX 的界面文案:只有上限不是默认的 3 时才追加覆盖(默认环境下 forkStringsSnippet 的输出与现在逐字节一致)。
+// 数字写死在上游 i18n/server.js 的 err.listenLimit 与 i18n/app.js 的 app.room.listenFrom(CRLF 大文件,不整文件覆盖),这里照现有 seat13 的做法按需覆盖。
+// 标点沿用上游:zh 用半角逗号与括号;不限(0 / unlimited / infinite)时去掉数字、措辞换成「不限 / any number」
+const listenMaxStrings = (() => {
+  if (listenMax === 3) return { zh: {}, en: {} };
+  const n = Number.isFinite(listenMax) ? listenMax : null;
+  return {
+    zh: {
+      'err.listenLimit': n ? `监听频道最多 ${n} 个,旁听最多 2 个。` : '监听频道不限个数,旁听最多 2 个。',
+      'app.room.listenFrom': n ? `单向监听其他频道(最多 ${n} 个)` : '单向监听其他频道',
+    },
+    en: {
+      'err.listenLimit': n ? `A channel can listen to up to ${n} channels; you can monitor up to 2.` : 'A channel can listen to any number of channels; you can monitor up to 2.',
+      'app.room.listenFrom': n ? `Listen to other channels (up to ${n})` : 'Listen to other channels',
+    },
+  };
+})();
+const forkStringsSnippet = `\n// [fork] seat13 的界面文案\n{ Object.assign(zh, ${JSON.stringify({ ...forkStrings.zh, ...listenMaxStrings.zh })}); Object.assign(en, ${JSON.stringify({ ...forkStrings.en, ...listenMaxStrings.en })}); }\n`;
 export const i18nSnippet = roleNames => roleLabelsSnippet(roleNames) + forkStringsSnippet;
 export function roleLabelsSnippet(roleNames) {
   const labels = {};
@@ -349,7 +368,7 @@ function syncMember(g, members, input, hasAdmin = false) {
   let scope;
   if (roles[input.role].scoped) {
     const room = g.rooms.find(item => item.id === input.scope);
-    if (!room || (input.role === 'ca') !== !room.parent) reject(400, input.role === 'ca' ? 'err.caScope' : 'err.ca2Scope');
+    if (!room || (input.role === 'ca' ? !canHaveChildren(room, roomLevels) : !room.parent)) reject(400, input.role === 'ca' ? 'err.caScope' : 'err.ca2Scope');
     scope = room.id;
   }
   const given = input.identities === undefined ? null : botIdentities(input.identities);
@@ -479,6 +498,8 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       tokenScopes: token.scopes,
       // [fork] ALERT_FORWARD 是否打开(供 SeAT 插件决定要不要拉取作战通知外推)
       alertForward: alertForwardEnabled,
+      // [fork] ROOM_LEVELS(供 SeAT 插件决定 CA 作用范围可选哪些层级)
+      roomLevels,
     });
   }
   // [fork] ALERT_FORWARD=1 时,SeAT 插件拉取「勾了外推」的作战通知转发的 QQ 群(ops:read)。
@@ -646,7 +667,7 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     const hasSee = Boolean(next.seeMinRole || next.seeGroups?.length);
     const hasEnter = Boolean(next.minRole || next.allowedGroups?.length);
     const restricted = hasSee || hasEnter || Boolean(next.peekMinRole || next.peekGroups?.length);
-    if (restricted && (room.id === reception.id || room.id === reception.parent)) reject(400, 'err.reception');
+    if (restricted && (room.id === reception.id || roomPath(reception).includes(room.id))) reject(400, 'err.reception');
     // 设了「可见」规则就必须隐藏；隐藏必须有依据（进入或可见规则）；两者都没有就不隐藏
     if (input.hidden === false && hasSee) reject(400, 'err.params');
     if (input.hidden === true && !hasSee && !hasEnter) reject(400, 'err.hiddenNeedRole');
@@ -654,8 +675,8 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     const sig = item => JSON.stringify([item.minRole, item.allowedGroups, item.seeMinRole, item.seeGroups, item.peekMinRole, item.peekGroups, Boolean(item.hidden)]);
     if (sig(next) !== sig(room)) {
       persistGuild(g, withLog({ ...g, rooms: g.rooms.map(item => (item.id === room.id ? next : item)) }, actor, 'log.editRoom', { name: next.name }));
-      // 规则变了：本频道及其二级频道里已无权留下的人移回接待频道（与网页里改频道权限一致）
-      const affected = new Set([room.id, ...g.rooms.filter(item => item.parent === room.id).map(item => item.id)]);
+      // 规则变了：本频道及其全部下级里已无权留下的人移回接待频道（与网页里改频道权限一致）
+      const affected = new Set([room.id, ...g.rooms.filter(item => roomPath(item).includes(room.id)).map(item => item.id)]);
       evictUnwelcome(g, [...presence].filter(([, spot]) => affected.has(spot.room)).map(([id]) => id));
       notify();
     }
@@ -1061,7 +1082,7 @@ export const routes = {
       if (!item || typeof item !== 'object') reject(400, 'err.params');
       const role = pick(item.role, ['member', 'vip', 'guest', 'ca']);
       const scope = role === 'ca' ? item.scope : undefined;
-      if (role === 'ca' && !g.rooms.some(room => room.id === scope && !room.parent)) reject(400, 'err.eveScope');
+      if (role === 'ca' && !g.rooms.some(room => room.id === scope && canHaveChildren(room, roomLevels))) reject(400, 'err.eveScope');
       return { type: pick(item.type, ['corp', 'alliance']), id: digits(item.id), name: text(item.name, 64), ticker: text(item.ticker, 8), role, ...(scope && { scope }) };
     };
     const scopeMode = pick(input.scopeMode, ['corp', 'alliance']);

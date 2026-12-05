@@ -40,11 +40,24 @@ export const localizedInitialRooms = lang => roomDefaults.map(room => ({
 }));
 export const initialRooms = localizedInitialRooms('zh-CN');
 
-// 是否管理某频道:CA 管其子频道及下属二级频道,CA2 只管自己的二级频道
+// [fork] 频道层级工具(ROOM_LEVELS=3 时支持顶级 → 二级 → 三级,3 级就够)。path 只存在第三级频道上(创建时写入),
+// 第 1、2 级由 parent 推导,所以旧的两级数据(没有 path)结果与改前一致。
+// room.path = [顶级 id, 上级 id](不含自己);没有 path 时按 parent 推:顶级 → [],二级 → [parent],三级 → [顶级, 上级]
+export const roomPath = room => room?.path ?? (room?.parent ? [room.parent] : []);
+// 层级深度:顶级 0,二级 1,三级 2
+export const roomDepth = room => roomPath(room).length;
+// 还能不能再往下建子频道:depth < levels - 1(两级时只有顶级可建,三级时顶级与二级都可建)
+export const canHaveChildren = (room, levels = 2) => roomDepth(room) < levels - 1;
+// 是否在「ancestorId 这一支」里(含 ancestorId 自身)
+export const inBranch = (room, ancestorId) => room?.id === ancestorId || roomPath(room).includes(ancestorId);
+// 频道本身或任一上级被隐藏(替换原来只看直接上级的写法;canSeeRoom 会沿 parent 递归,所以这里要对齐)
+export const hiddenIn = (room, rooms) => Boolean(room?.hidden || roomPath(room).some(id => rooms?.find(item => item.id === id)?.hidden));
+
+// 是否管理某频道:CA 管其 scope 频道及它下面所有层级(靠 room.path 判断祖先,不传频道列表也能用),CA2 只管自己的那个频道
 export function manages(member, room) {
   if (!member || !room) return false;
   if (isGlobal(member.role)) return true;
-  if (member.role === 'ca') return room.id === member.scope || room.parent === member.scope;
+  if (member.role === 'ca') return room.id === member.scope || roomPath(room).includes(member.scope);
   if (member.role === 'ca2') return room.id === member.scope;
   return false;
 }
@@ -153,8 +166,8 @@ export function canPeekRoom(member, room, guild, rooms) {
   return !guild?.peekMinRole || rank(member.role) <= rank(guild.peekMinRole);
 }
 
-// 子频道的禁言对其二级频道同样生效
-export const isMutedIn = (member, room) => Boolean(member.muted || (room && member.mutedIn?.some(id => id === room.id || id === room.parent)));
+// 禁言继承:本频道或任一上级被禁言即视为禁言(原来只看直接上级)
+export const isMutedIn = (member, room) => Boolean(member.muted || (room && member.mutedIn?.some(id => id === room.id || roomPath(room).includes(id))));
 
 // 游客(白马甲)只能在接待频道发言,其他频道只能听;room.guestTalk 由服务端在下发频道时按接待频道标出(core.mjs 的 roomView)
 // 临时访客不走游客规则,按链接的 allowTalk(仅收听的链接一律不能开麦)
@@ -178,20 +191,22 @@ export function canHear(speaker, listener, rooms) {
   }
   if (speaker.talking.startsWith('branch:')) {
     const branch = speaker.talking.slice(7);
-    return listener.room === branch || rooms?.find(room => room.id === listener.room)?.parent === branch;
+    // 分层喊话:收听者所在频道须在 branch 这一支里(branch 本身或任意下级)。
+    // 先比 listener.room === branch:没传 rooms / 找不到收听者所在频道对象时,与改前一样「就在 branch 本身」仍听得到
+    return listener.room === branch || inBranch(rooms?.find(room => room.id === listener.room), branch);
   }
   if (speaker.talking.startsWith('group:')) return Boolean(listener.groups?.includes(speaker.talking.slice(6)));
   return speaker.talking === 'all' || speaker.talking === listener.room;
 }
 
-// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标须是顶级频道,另允许管辖它的 CA(联队指挥向下属全部分队喊话);
+// 喊话权限:全员广播与单频道喊话限 MA 及以上;分层喊话的目标可以是任一有下级的频道,全局角色任意,CA 只能向自己 scope 这一支里的频道喊话;
 // 组内喊话:只有 CA 及以上(FC 及管理层)能用——普通成员即使持有组(如「全员」组)也不能;MA 及以上可对任意组,CA 只能对自己所在的组(防止跨组骚扰)
 export function canShoutTo(member, target, rooms) {
   if (!member || typeof target !== 'string') return false;
   if (target.startsWith('group:')) return rank(member.role) >= 0 && rank(member.role) <= rank('ca') && (isGlobal(member.role) || Boolean(member.groups?.includes(target.slice(6))));
   if (!target.startsWith('branch:')) return isGlobal(member.role);
   const room = rooms.find(item => item.id === target.slice(7));
-  return Boolean(room && !room.parent && (isGlobal(member.role) || (member.role === 'ca' && member.scope === room.id)));
+  return Boolean(room && (isGlobal(member.role) || (member.role === 'ca' && inBranch(room, member.scope))));
 }
 
 // 频道级单向监听(目标频道的人听得到来源频道的本频道讲话,反过来听不到):须同时管理两个频道

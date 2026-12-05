@@ -1,7 +1,8 @@
 // [fork] 本文件在上游 v0.6.1 基础上只改了一处：成员资料卡里给 MA 及以上多一栏「连接」（IP 与客户端，按需拉取 /api/member-connection；服务端 CONNECTION_LOG=1 才有数据；AGPL-3.0 §5 修改声明）
 // [fork] EVE_AVATAR=1：编辑资料弹窗里，头像由 SeAT 同步的 EVE 主角色决定的账号隐藏「更换头像」按钮、把提示换成 app.profile.avatarManaged；关闭再打开恢复（其它账号 / 开关关时不受影响）
+// [fork seat23] ROOM_LEVELS=3：新建频道的「上级」下拉、CA/CA2 作用范围下拉、挂机频道列表与各频道标签改用层级工具（canHaveChildren / hiddenIn / roomLabel，完整路径）
 // 独立弹窗:资料卡与编辑资料、社区设置中心(资料与主色、准入与邀请、黑名单与管理日志)、频道新建 / 设置 / 分享、身份更换、重置密码、个人设置中心(语音与按键绑定、外观)、站长管理
-import { assignable, canAssignGroup, canEnter, canManageGroups, canSetListenFrom,canShout, isGlobal, manages, modes, rank, roles, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
+import { assignable, canAssignGroup, canEnter, canHaveChildren, canManageGroups, canSetListenFrom,canShout, hiddenIn, isGlobal, manages, modes, rank, roles, roomPath, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
 import { t, termFor } from '../i18n.js';
 import { gameName, setHtml } from '../overlay-view.js';
 
@@ -12,6 +13,8 @@ export function initDialogs(ctx) {
       openDm, stopTalk, copyText, logout, bindForm, menuItems, openMenu, hideTooltip,
   } = ctx;
 
+  // [fork seat23] 完整路径标签:祖先名按顺序用「 / 」连起来再加本频道名(顶级只显示自己名)
+  const roomLabel = room => room ? [...roomPath(room).map(roomName).filter(Boolean), room.name].join(' / ') : '';
   // 一句话里夹着的昵称:过长时单独截断,完整昵称放悬停提示
   const nameClip = name => `<span class="name-clip truncate" title="${esc(name)}">${esc(name)}</span>`;
 
@@ -73,7 +76,7 @@ export function initDialogs(ctx) {
     const { member, room } = $('#voice-log-filter').elements;
     const [memberId, roomId] = [member.value, room.value];
     member.replaceChildren(new Option(tr('ui.allMembers'), ''), ...[...members()].sort((a, b) => a.name.localeCompare(b.name, ctx.lang)).map(item => new Option(item.name, item.id, false, item.id === memberId)));
-    room.replaceChildren(new Option(tr('ui.allChannels'), ''), ...rooms().map(item => new Option(item.parent ? `${roomName(item.parent)} / ${item.name}` : item.name, item.id, false, item.id === roomId)));
+    room.replaceChildren(new Option(tr('ui.allChannels'), ''), ...rooms().map(item => new Option(roomLabel(item), item.id, false, item.id === roomId)));
   }
   // more=true:接着上一页最后一条往下翻
   async function loadVoiceLogs(more = false) {
@@ -227,7 +230,7 @@ export function initDialogs(ctx) {
     renderAccents($('#guild-accent-row'), guild.accent || '#0284c7');
     // 准入与邀请:设了最低身份的频道不能当接待频道,选项置灰(当前接待频道除外)
     const access = $('#guild-access-form');
-    access.elements.reception.innerHTML = rooms().map(room => `<option value="${esc(room.id)}"${room.minRole && room.id !== guild.reception ? ' disabled' : ''}>${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('');
+    access.elements.reception.innerHTML = rooms().map(room => `<option value="${esc(room.id)}"${room.minRole && room.id !== guild.reception ? ' disabled' : ''}>${esc(roomLabel(room))}</option>`).join('');
     access.elements.reception.value = guild.reception;
     access.elements.guestsReceptionOnly.checked = guild.guestsReceptionOnly;
     access.elements.publicJoin.checked = guild.publicJoin;
@@ -255,8 +258,8 @@ export function initDialogs(ctx) {
     const zones = timeZones.includes(guild.timeZone) ? timeZones : [...timeZones, guild.timeZone];
     form.elements.timeZone.replaceChildren(...zones.map(zone => new Option(zone === 'UTC' ? tr('app.guild.utcEve') : zone, zone)));
     form.elements.timeZone.value = guild.timeZone;
-    const open = rooms().filter(room => !room.hidden && !rooms().find(parent => parent.id === room.parent)?.hidden);
-    form.elements.afkRoomId.innerHTML = `<option value="">${tr('app.afk.none')}</option>${open.map(room => `<option value="${esc(room.id)}">${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('')}`;
+    const open = rooms().filter(room => !hiddenIn(room, rooms()));
+    form.elements.afkRoomId.innerHTML = `<option value="">${tr('app.afk.none')}</option>${open.map(room => `<option value="${esc(room.id)}">${esc(roomLabel(room))}</option>`).join('')}`;
     form.elements.afkRoomId.value = guild.afkRoomId;
     form.elements.afkMinutes.innerHTML = [5, 10, 15, 30, 60, 120, 240].map(value => `<option value="${value}">${tr('app.afk.minutes', { count: value })}</option>`).join('');
     form.elements.afkMinutes.value = guild.afkMinutes;
@@ -437,7 +440,7 @@ export function initDialogs(ctx) {
     if (!ctx.state.invites) return;
     const form = $('#temp-link-form');
     // 只能绑定自己看得到且进得去的频道;选项随频道变化重画,保留已选的
-    const options = rooms().filter(room => canEnter(ctx.state.member, room, ctx.state.guild, rooms())).map(room => `<option value="${esc(room.id)}">${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('');
+    const options = rooms().filter(room => canEnter(ctx.state.member, room, ctx.state.guild, rooms())).map(room => `<option value="${esc(room.id)}">${esc(roomLabel(room))}</option>`).join('');
     if (form.elements.roomId.dataset.options !== options) {
       const kept = form.elements.roomId.value;
       form.elements.roomId.innerHTML = options;
@@ -508,8 +511,8 @@ export function initDialogs(ctx) {
     const field = $('#scope-field');
     field.hidden = !roles[role]?.scoped;
     if (field.hidden) return;
-    const options = rooms().filter(room => (role === 'ca' ? !room.parent : room.parent) && manages(ctx.state.member, room));
-    form.elements.scope.innerHTML = options.map(room => `<option value="${room.id}">${esc(room.parent ? `${roomName(room.parent)} / ${room.name}` : room.name)}</option>`).join('');
+    const options = rooms().filter(room => (role === 'ca' ? canHaveChildren(room, ctx.state.roomLevels) : room.parent) && manages(ctx.state.member, room));
+    form.elements.scope.innerHTML = options.map(room => `<option value="${room.id}">${esc(roomLabel(room))}</option>`).join('');
   }
   $('#role-form').elements.role.onchange = syncScope;
 
@@ -542,8 +545,8 @@ export function initDialogs(ctx) {
   }
   function openChannelDialog(parent) {
     const form = $('#channel-form');
-    const parents = rooms().filter(room => !room.parent && manages(ctx.state.member, room));
-    form.elements.parent.innerHTML = `${canShout(ctx.state.member.role) ? `<option value="">${tr('app.room.topLevel')}</option>` : ''}${parents.map(room => `<option value="${room.id}">${tr('app.room.under', { room: esc(room.name) })}</option>`).join('')}`;
+    const parents = rooms().filter(room => canHaveChildren(room, ctx.state.roomLevels) && manages(ctx.state.member, room));
+    form.elements.parent.innerHTML = `${canShout(ctx.state.member.role) ? `<option value="">${tr('app.room.topLevel')}</option>` : ''}${parents.map(room => `<option value="${room.id}">${tr('app.room.under', { room: esc(roomLabel(room)) })}</option>`).join('')}`;
     if (parent) form.elements.parent.value = parent;
     form.elements.minRole.innerHTML = minRoleOptions('');
     form.elements.hidden.checked = false;
