@@ -37,6 +37,7 @@ echo "===== 给 VP / MA 设密码成功（旧会话失效、不回显、日志�
 botadmin POST /api/v1/members/password "$(jq -n --arg m "$VP" --arg u "vpu$N" --arg p "$PW" '{memberId:$m,username:$u,password:$p}')"; chk "给 VP 设密码 → 200" "$CODE" 200; chk "回显用户名" "$(jqb '.username')" "vpu$N"
 chk "响应里不含口令" "$(printf '%s' "$BODY" | grep -c "$PW")" 0
 call vp1 POST /api/login "$(jq -n --arg u "vpu$N" --arg p "$PW" '{username:$u,password:$p}')"; chk "用新口令登录 → 200" "$CODE" 200
+call vp1 POST /api/bot-tokens '{"name":"vp-normal","scopes":["members:read"]}'; chk "VP 创建普通令牌 → 403" "$CODE" 403; chk "错误码" "$(jqb '.code')" err.botTokenOwner
 MA=$(mk "pm$N" "受保护MA$N"); call owner POST /api/role "$(jq -n --arg m "$MA" '{member:$m,role:"ma"}')"; chk "提拔 MA" "$CODE" 200
 botadmin POST /api/v1/members/password "$(jq -n --arg m "$MA" --arg u "mau$N" --arg p "$PW" '{memberId:$m,username:$u,password:$p}')"; chk "给 MA 设密码 → 200" "$CODE" 200
 chk "日志动作 log.botSetPasswordProtected" "$(haslog log.botSetPasswordProtected)" 有

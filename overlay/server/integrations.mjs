@@ -971,8 +971,9 @@ export const early = {
 
 export const routes = {
   '/api/bot-tokens': ({ res, input, actor, user, g }) => {
-    // 外部接口令牌:MA 及以上创建 / 吊销;明文只在创建时返回一次,库里只存摘要
-    if (!isGlobal(actor.role)) reject(403, 'err.manageGuild', termParams(g.settings));
+    // 外部接口令牌:仅站长 / OW 创建、吊销;明文只在创建时返回一次,库里只存摘要。
+    // 令牌能删成员、改身份,VP/MA 也能创建的话等于绕开 OW 的单点控制,所以这里只认 owner / superAdmin。
+    if (!user?.superAdmin && actor.role !== 'owner') reject(403, 'err.botTokenOwner', termParams(g.settings));
     const list = g.settings.botTokens || [];
     const save = (botTokens, code, name) => persistGuild(g, withLog({ ...g, settings: { ...g.settings, botTokens } }, actor, code, null, name));
     if (input.revoke !== undefined) {
@@ -985,8 +986,6 @@ export const routes = {
     const name = text(input.name, 32);
     const scopes = Array.isArray(input.scopes) ? [...new Set(input.scopes)] : [];
     if (!name || !scopes.length || scopes.some(scope => !botScopes.includes(scope))) reject(400, 'err.params');
-    // [fork] 带 members:admin 的令牌只有站长或 OW 能创建(VP 不行,403):防止 VP 私自签发能管理 OW / VP / MA 与密码的令牌
-    if (scopes.includes('members:admin') && !user.superAdmin && actor.role !== 'owner') reject(403, 'err.botScopeOwner', termParams(g.settings));
     if (list.length >= 10) reject(409, 'err.botTokenLimit');
     const token = `rvx_bot_${randomBytes(32).toString('base64url')}`;
     const { hash, ...entry } = { id: randomUUID(), name, prefix: token.slice(0, 12), hash: digest(token), scopes, by: actor.name, createdAt: Date.now(), lastUsedAt: null };

@@ -38,15 +38,17 @@ export function initIntegrations(ctx) {
     }
   }
 
-  // 外部接口令牌(MA+):列表只有前缀,明文只在创建后显示一次
+  // 外部接口令牌(仅站长/OW):列表只有前缀,明文只在创建后显示一次
   function renderBotTokens() {
     // 失去管理权限(被降级)后清掉令牌列表与刚生成的明文,不留旧数据在屏幕上
     if (!ctx.state.botTokens) {
       setHtml($('#bot-token-list'), '');
       $('#bot-token-value').value = '';
       $('#bot-token-new').hidden = true;
+      $('#bot-token-form').hidden = true;
       return;
     }
+    $('#bot-token-form').hidden = false;
     const date = new Intl.DateTimeFormat(ctx.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     setHtml($('#bot-token-list'), ctx.state.botTokens.length ? ctx.state.botTokens.map(item => {
       const used = item.lastUsedAt ? tr('app.bot.used', { date: date.format(item.lastUsedAt) }) : tr('app.bot.unused');

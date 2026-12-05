@@ -762,7 +762,8 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const alerts = skip.alerts ? undefined : g.alerts.filter(alert => alertVisible(alert, self) && Date.now() - alert.at < 86_400_000).map(alert => alertView(alert, self));
   const webhooks = isGlobal(self?.role) ? (g.settings.webhooks || []).map(webhookView) : undefined;
   // 外部接口令牌只给 MA+,不下发哈希
-  const botTokens = isGlobal(self?.role) ? (g.settings.botTokens || []).map(({ hash, ...entry }) => entry) : undefined;
+  // 令牌能删成员/改身份：只给站长与 OW 看；VP/MA 不再拿到元数据
+  const botTokens = (self?.role === 'owner' || user?.superAdmin) ? (g.settings.botTokens || []).map(({ hash, ...entry }) => entry) : undefined;
   // 同设备多号提示:只给本社区 MA+,只有成员 id
   const altUserIds = isGlobal(self?.role) ? altGroups(g).ids : undefined;
   return { ...shared, ...(privacy && { rooms: privacy.rooms, members: privacy.members, groups: privacy.groups }), member: self, reads, webhooks, plugins, botTokens, altUserIds, messages, alerts, invites, bans, logs, iceServers: iceFor(id), ...personal };
