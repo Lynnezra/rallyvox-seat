@@ -652,9 +652,9 @@ export function initDialogs(ctx) {
     if (card.hidden) return;
     const member = members().find(item => item.id === card.dataset.target);
     if (!member) return closeProfile();
-    const location = member.room ? tr('app.profile.inRoom', { room: roomName(member.room) }) : tr(member.online ? 'app.status.online' : 'app.status.offline');
+    const location = !member.roomHidden && member.room ? tr('app.profile.inRoom', { room: roomName(member.room) }) : tr(member.online ? 'app.status.online' : 'app.status.offline');
     setText(card.querySelector('.pc-meta'), [location, talkLabel(member)].filter(Boolean).join(' · ') + (member.joinedAt ? tr('app.profile.joined', { date: ctx.joinedDate.format(member.joinedAt) }) : ''));
-    const listening = member.room && member.room === ctx.state.member?.room && member.id !== ctx.state.member.id;
+    const listening = !member.roomHidden && member.room && member.room === ctx.state.member?.room && member.id !== ctx.state.member.id;
     card.querySelector('.volume')?.toggleAttribute('hidden', !listening);
     setHtml(card.querySelector('.quality'), listening && !ctx.state.sfu ? qualityBadge(member.id) : '');
     positionProfile();
