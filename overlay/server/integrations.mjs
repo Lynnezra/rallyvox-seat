@@ -4,7 +4,7 @@
 //   新增 Bot 端点 GET /api/v1/voice-logs、POST /api/v1/rooms/<id>/access、POST /api/v1/groups（创建 / 改名权限组）、POST /api/v1/role-names（身份显示名）；开关 MEMBER_MAX（成员数上限，默认 500）；GET /api/v1/meta 的频道多出 seeMinRole / seeGroups / peekMinRole / peekGroups；
 //   再新增 POST /api/v1/members/password（外部系统替成员设登录用户名 / 密码，OW / VP / MA 不可）与 GET /api/v1/connections（进入语音时的 IP 与客户端，需 CONNECTION_LOG=1 与 audit:read）；成员列表多出 username / hasPassword / connection。
 // [fork 2026-12 seat13-A] 开关 BOT_MANAGE_PROTECTED=1（默认关）：SeAT 全权管理 OW / VP / MA 与所有人的密码。
-//   新增令牌权限 members:admin（只有站长或 OW 能创建带它的令牌）；给 OW / VP / MA 设密码；sync / sync-batch 带 manageProtected:true 时可任命 / 撤换 VP 与 MA；
+//   新增令牌权限 members:admin（只有站点站长 superAdmin 能创建带它的令牌）；给 OW / VP / MA 设密码；sync / sync-batch 带 manageProtected:true 时可任命 / 撤换 VP 与 MA；
 //   新增端点 POST /api/v1/guild/owner（任命 OW，语义与界面 /api/guilds/transfer 完全一致，复用 rooms.mjs 的 transferOwner）；GET /api/v1/meta 多出 ownerId / manageProtected / tokenScopes。
 //   所有受保护操作都要求开关打开 + 令牌有 members:admin（sync 另需该条显式 manageProtected:true），并写独立审计日志、给在线管理层发通知。
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -971,9 +971,9 @@ export const early = {
 
 export const routes = {
   '/api/bot-tokens': ({ res, input, actor, user, g }) => {
-    // 外部接口令牌:仅站长 / OW 创建、吊销;明文只在创建时返回一次,库里只存摘要。
-    // 令牌能删成员、改身份,VP/MA 也能创建的话等于绕开 OW 的单点控制,所以这里只认 owner / superAdmin。
-    if (!user?.superAdmin && actor.role !== 'owner') reject(403, 'err.botTokenOwner', termParams(g.settings));
+    // 外部接口令牌:仅站点站长(superAdmin)创建、吊销;OW / VP / MA 都不行。
+    // 令牌能删成员、改身份,只认 superAdmin,避免 OW 也能签发管理面令牌。
+    if (!user?.superAdmin) reject(403, 'err.botTokenOwner', termParams(g.settings));
     const list = g.settings.botTokens || [];
     const save = (botTokens, code, name) => persistGuild(g, withLog({ ...g, settings: { ...g.settings, botTokens } }, actor, code, null, name));
     if (input.revoke !== undefined) {
