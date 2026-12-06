@@ -2,10 +2,11 @@
 // [fork] ALERT_FORWARD=1:作战通知「外推」改由 SeAT 转发——勾了外推的通知在对象上记 external:true 供 SeAT 插件拉取,
 //   原有的 webhook 外推照旧(两条路可以同时存在)。其余情况通知对象与上游逐字节一致(AGPL-3.0 §5 修改声明)。
 // [fork seat23] ROOM_LEVELS=3:按频道发作战通知连带该频道的全部下级(任意深度,仍须 may(kid))。
+// [fork seat29] ALERT_GROUPS=1:新增「按权限组」范围;组名做快照,组被 SeAT 同步删掉后老通知仍能显示范围。(AGPL-3.0 §5 修改声明)
 import { randomUUID } from 'node:crypto';
 import { t } from '../public/i18n.js';
-import { canSeeRoom, isGlobal, manages, roles, roomPath } from '../public/model.js';
-import { alertCounts, alertForwardEnabled, alertFull, alertView, alertVisible, data, event, flushNotify, guarded, guildData, guildLang, guildView, guildZone, limitMember, notify, origin, persist, persistGuild, presence, registerLimiter, reject, reply, sent, streams, tell, termParams, text, withLog } from './core.mjs';
+import { canAssignGroup, canSeeRoom, isGlobal, manages, roles, roomPath } from '../public/model.js';
+import { alertCounts, alertForwardEnabled, alertGroupsEnabled, alertFull, alertView, alertVisible, data, event, flushNotify, guarded, guildData, guildLang, guildView, guildZone, limitMember, notify, origin, persist, persistGuild, presence, registerLimiter, reject, reply, sent, streams, tell, termParams, text, withLog } from './core.mjs';
 
 // ===== 作战通知 =====
 const alertLife = 2 * 3_600_000;
@@ -103,6 +104,17 @@ export function publishAlert(g, actor, input, global, base) {
   } else if (type === 'roles' && global) {
     scope = { type, roles: picked('roles').filter(role => Object.hasOwn(roles, role)) };
     targets = g.members.filter(member => scope.roles.includes(member.role));
+  } else if (type === 'groups' && global && alertGroupsEnabled) {
+    // [fork seat29] 按权限组:空选择 / 不存在的组按范围无效处理;每个所选组都要「管得了」。
+    // 原因同按频道的隐藏密室:VP / MA 看得到组名不等于能拿它发通知,尤其不能借通知目标探出密室组的成员名单。
+    const chosen = picked('groups').map(id => g.settings.groups?.find(item => item.id === id));
+    if (!chosen.length || chosen.some(item => !item)) reject(400, 'err.alertScope');
+    if (actor.id && chosen.some(item => !canAssignGroup(actor, item.id, g.rooms))) reject(403, 'err.alertGroup');
+    // 组名快照:组随时可能被 SeAT 同步删掉,通知卡片还要能显示发布时的范围
+    scope = { type, groups: chosen.map(item => item.id), groupNames: chosen.map(item => item.name) };
+    // 目标 = 持有所选组之一的全部成员(含不在线,与按身份一致);临时访客 / 发布者仍由下面统一剔除
+    const ids = new Set(chosen.map(item => item.id));
+    targets = g.members.filter(member => member.groups?.some(id => ids.has(id)));
   } else if (type === 'rooms') {
     const chosen = picked('rooms').map(id => g.rooms.find(item => item.id === id));
     if (!chosen.length || chosen.some(item => !item || !may(item))) reject(403, 'err.alertRoom');
@@ -110,7 +122,7 @@ export function publishAlert(g, actor, input, global, base) {
     const inside = new Set(chosen.flatMap(item => g.rooms.filter(kid => (kid.id === item.id || roomPath(kid).includes(item.id)) && may(kid)).map(kid => kid.id)));
     scope = { type, rooms: chosen.map(item => item.id) };
     targets = g.members.filter(member => inside.has(presence.get(member.id)?.room));
-  } else reject(type === 'all' || type === 'roles' ? 403 : 400, type === 'all' || type === 'roles' ? 'err.alertPublish' : 'err.alertScope');
+  } else reject(type === 'all' || type === 'roles' || (type === 'groups' && alertGroupsEnabled) ? 403 : 400, type === 'all' || type === 'roles' || (type === 'groups' && alertGroupsEnabled) ? 'err.alertPublish' : 'err.alertScope');
   if (input.external && !global) reject(403, 'err.alertExternal');
   // 临时访客是外部人员,不收作战通知
   const ids = targets.filter(member => !member.temp).map(member => member.id).filter(id => id !== actor.id);

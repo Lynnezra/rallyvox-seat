@@ -22,6 +22,8 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 - **连接记录（IP 与客户端）**：成员进入语音时记下 IP 与客户端（浏览器 / 桌面客户端、系统）。外部系统（审计权限）可增量拉取，MA 及以上在成员资料卡里能看到；默认关闭，开启后只留在服务端的内存与一个可轮转的文件里，不进数据库、不进下发给成员的状态快照。
 - **EVE 主角色肖像当头像（`EVE_AVATAR=1`）**：SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由 RallyVox 服务端拉取并缓存、同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id；手工账号 / 没有 EVE 身份的账号不受影响。
 - **作战通知外推改由 SeAT 转发（`ALERT_FORWARD=1`）**：勾了「外推」的通知不再（也不只）直接推到各平台群机器人，而是被记下来，由 SeAT 插件定时拉取并经 QQ 机器人转发到 QQ 群。RallyVox 自己不直连 QQ；原有的 webhook 外推照旧，两条路可以同时存在。
+- **按权限组发作战通知（`ALERT_GROUPS=1`）**：发布范围在全员 / 身份 / 频道之外多一个「按小组(权限组)」，可以联动 SeAT 小队镜像出来的组。通知发给持有所选组的**全部成员（含不在线）**，临时访客与发布者照旧剔除；只有 OW / VP / MA 能用，且只能选自己「管得了」的组（VP 未持有的密室组、MA 不能选的密室组都选不了，防止借通知目标探出密室成员）。
+- **Bot 删除权限组（`BOT_GROUP_DELETE=1`）**：SeAT 删小队时可通过 `DELETE /api/v1/groups/:id` 删掉对应权限组；被任一频道规则（进入 / 可见 / 看人数）引用的组拒绝删除（409），重复删同一个 id 是 404（插件据此判断「已经没了」）。默认关闭，关着时路由也返回 403，不泄露组是否存在。
 - **三级频道（`ROOM_LEVELS=3`）与频道数上限（`ROOM_MAX`）**：频道从两级放宽到三级（联盟 → 各军团 → 各军团的会议室 / 集结），CA 管自己 scope 及其全部下级；连带删除 / 隐藏 / 喊话 / 禁言都按任意深度。名称唯一性放宽为「同一上级之下不重名」。频道数上限从写死的 40 改成可配。详见下文「三级频道」。
 - **多入口、源站不暴露**：语音源站只绑隧道地址，玩家经多个入口节点进来；服务端按玩家访问的入口主机名改写语音候选地址。开启 `BOT_API_LOCAL_ONLY=1` 后 Bot API 只收内网直连（带公网反代头一律拒绝，连令牌有没有效都探测不出）。配套的部署套件见 `deploy/`。
 - **AGPL §13 源码入口**：`/source` 跳到修改版源码。
@@ -59,6 +61,8 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `MEMBER_MAX=<n>` | 每个社区的成员数上限（不含临时访客）。上游把 500 写死在注册、邀请加入、EVE 登录、Bot 同步 6 处判断里；不设 = 500（与上游一致），正整数 = 该上限，`0`（或 `unlimited`）= 不设上限。上限也是一道保险：令牌泄露 / 同步出 bug 时账号不会无限增长。到顶后新增被拒（409 `err.memberLimit`），已有成员的更新不受影响。容量参考见下文「容量」 |
 | `EVE_AVATAR=1` | SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由服务端拉取并缓存、经 `/files/eve-…` 同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id，主角色换了 URL 就变、浏览器缓存自然失效。默认关闭 = 与上游一致（头像仍是自己上传的普通文件）；手工账号 / 无 EVE 身份的账号不受影响。详情见下文「EVE 主角色肖像当头像」 |
 | `ALERT_FORWARD=1` | 作战通知「外推」改由 SeAT 转发：勾了外推的通知被记下来（通知对象多一个可选字段 `external:true`），SeAT 插件经 `GET /api/v1/alerts` 拉取后转发到 QQ 群。原有 webhook 外推照旧（两条路可同时存在）。默认关闭 = 与上游逐字节一致。详情见下文「作战通知外推改由 SeAT 转发」 |
+| `ALERT_GROUPS=1` | 作战通知可按权限组发布（默认关）：范围类型 `groups`，`scope.groups` 是组 id、`scope.groupNames` 是发布时的组名快照（组被 SeAT 同步删掉后老通知仍能显示范围）。目标 = 持有所选组之一的全部成员（含不在线；临时访客与发布者剔除）。只有 OW / VP / MA 能用，且每个所选组都要通过 `canAssignGroup`（VP 只能选自己持有的密室组，MA 不能选密室组）；空选择 / 不存在的组 400 `err.alertScope`，选了自己管不了的组 403 `err.alertGroup`。开关打开时 `/api/state` 多出 `alertGroups:true`、`GET /api/v1/meta` 多出 `alertGroups:true`，`/i18n.js` 追加对应文案；默认关 = 逐字节一致 |
+| `BOT_GROUP_DELETE=1` | Bot 可删权限组（默认关）：`DELETE /api/v1/groups/:id`（`members:write`）。开关没开先 403 `err.botGroupDelete`（不泄露组是否存在）；组不存在 404 `err.groupMissing`；被任一频道规则（进入 / 可见 / 看人数）引用 409 `err.groupInUse`；成功则从 `settings.groups` 移除、清掉所有成员身上的这个组、记 `log.groupDelete`，返回 `200 {ok:true,groups:[{id,name}…]}`。重复删同一个 id 第二次是 404（不做幂等）。开关打开时 `GET /api/v1/meta` 多出 `botGroupDelete:true`；默认关 = 逐字节一致 |
 | `ROOM_LEVELS=<n>` | 频道最多几级，默认 `2`（与上游一致），只认 `2` 或 `3`，其它一律按 `2`。`3` = 允许第三级（顶级 → 二级 → 三级，3 级就够）。第 1、2 级频道**不存任何新字段**（由 `parent` 推导），只有第 3 级存 `path`，所以 `ROOM_LEVELS=2` 时存储与下发和上游逐字节一致。`GET /api/v1/meta` 与 `/api/state` 多出数字字段 `roomLevels`。详见下文「三级频道」 |
 | `ROOM_MAX=<n>` | 每个社区的频道数上限，默认 `40`（与上游一致）。写法同 `MEMBER_MAX`：`0` / `unlimited` / `infinite` = 不限，其它按正整数，非法按默认 40。到顶后新建被拒（409 `err.roomLimit`），报错文案不变 |
 | `LISTEN_MAX=<n>` | 每个频道「单向监听」（`room.listenFrom`）的来源频道数上限，默认 `3`（与上游一致）。写法同 `MEMBER_MAX` / `ROOM_MAX`：`0` / `unlimited` / `infinite` = 不限，其它按正整数，非法按默认 3。只放大「谁听谁」的判定上限（`canHear` 里是数组 `includes`，上限放大不影响性能）；每个听者同时最多收 `SFU_SLOTS` 路的上限不变。到顶后 `/api/room-settings` 设来源被拒（400 `err.listenLimit`）；**个人旁听上限仍是 2**（409 `err.listenLimit` 的旁听部分不变）。设了非默认值时 `/i18n.js` 末尾追加 `err.listenLimit` / `app.room.listenFrom` 的文案覆盖，默认 3 时与上游逐字节一致。详见下文「频道单向监听上限」 |
@@ -72,7 +76,8 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | 令牌创建权限 | **所有 Bot 令牌只有站点站长（superAdmin）能创建、吊销**（OW / VP / MA 403 `err.botTokenOwner`）；网页里的令牌列表也只对站点站长显示。`members:admin` 权限仍只随这类令牌发放，避免 OW / VP 私自签发能删成员 / 改身份的令牌 |
 | 令牌权限 `members:admin` | 新 Bot 令牌权限：只有站点站长（superAdmin）能创建带它的令牌（OW / VP 403 `err.botTokenOwner`）；界面勾选框与中英文标签齐全（`ui.botScopeAdmin` / `app.bot.scope.members:admin`）。`GET /api/v1/meta` 多出 `ownerId`（当前 OW 成员 id，没有则 null）、`manageProtected`（开关是否开着）、`tokenScopes`（本次请求令牌自己的权限数组），方便 SeAT 判断并提示「令牌缺少 members:admin」 |
 | `CONNECTION_LOG=1` + `GET /api/v1/connections` | 连接记录：成员进入语音（WebRTC 建连）时记下成员、IP、客户端、频道。IP 与登录限流同一规则——`TRUST_PROXY=1` 时取入口节点传来的 `X-Real-IP`，否则取连接对端地址；客户端是浏览器 + 系统（从 User-Agent 解析），桌面客户端由前端在请求头 `X-RallyVox-Client: desktop` 里自报。同一人、同 IP、同客户端 10 分钟内的重连只记一次。留存：内存里最近 5000 条 + 数据目录下的 `connections.jsonl`（超过 8 MB 轮转一次、只留上一份），**不进数据库、不进状态快照**。读取：① `GET /api/v1/connections?since=<ms>&limit=&member=<成员 id>`（`audit:read`，旧→新，带 `since` 取更新的最旧 N 条便于增量归档，不带取最新 N 条，最多 500；`enabled=false` 表示服务端没开这项记录）；② `GET /api/v1/members` 在令牌有 `audit:read` 时每个成员多一个 `connection`（最近一条）；③ MA 及以上在网页的成员资料卡里看到一段「连接 IP · 客户端」折叠栏（`POST /api/member-connection`，普通成员一律 403）。默认关闭 = 与上游一致 |
-| `POST /api/v1/groups` | 创建 / 改名权限组（`members:write`，已并入上游 v0.7.0）：`{"groups":[{"id":"<可选组 id>","name":"组名"}]}`；带 `id` 改名、不带 `id` 按名称创建（已有同名组视为已存在，幂等），返回本社区全部组与 `created` / `renamed`。名字最长 20 字、不分大小写不能重名（重名 409 `err.groupDuplicate`）、每社区最多 100 个；不开放删除（组可能仍被频道规则引用）。让外部系统把自己的分组（如 SeAT 小队）镜像成权限组，不用在网页里一个个手建 |
+| `POST /api/v1/groups` | 创建 / 改名权限组（`members:write`，已并入上游 v0.7.0）：`{"groups":[{"id":"<可选组 id>","name":"组名"}]}`；带 `id` 改名、不带 `id` 按名称创建（已有同名组视为已存在，幂等），返回本社区全部组与 `created` / `renamed`。名字最长 20 字、不分大小写不能重名（重名 409 `err.groupDuplicate`）、每社区最多 100 个；默认不开放删除（组可能仍被频道规则引用），打开 `BOT_GROUP_DELETE=1` 后另见 `DELETE /api/v1/groups/:id`。让外部系统把自己的分组（如 SeAT 小队）镜像成权限组，不用在网页里一个个手建 |
+| `DELETE /api/v1/groups/:id` | 删除权限组（`members:write` + `BOT_GROUP_DELETE=1`，默认关）：200 → 组消失、所有成员身上的这个组被清掉、记 `log.groupDelete`，返回最新全部组；开关没开 403 `err.botGroupDelete`（先判开关再判组）；组不存在 / 已删除 404 `err.groupMissing`；被频道进入 / 可见 / 看人数规则引用 409 `err.groupInUse`（组与成员都不动）。SeAT 删小队时用它同步删组 |
 | `POST /api/v1/rooms/<id>/access` | 设置频道访问规则（`members:write`），以上游 v0.7.0 §3.16 为底（`err.seeNeedHidden` / `err.hiddenNeedRole`），并保留我们的三级深度语义，见下表；`GET /api/v1/meta` 的频道多出对应字段 |
 | `EXTRA_ORIGINS=https://a,https://b` | 多入口节点：除 `PUBLIC_ORIGIN` 外，这些 origin 的写请求也算同源（上游只认 `PUBLIC_ORIGIN` 一个）。其余 Origin 仍一律 403 |
 | `SFU_PUBLIC_IPS=主机名=IP,…` | 多入口节点：SFU 是 ICE-lite，SDP 里只有一个候选地址（`SFU_PUBLIC_IP`）。按玩家所用入口主机名（`Host` 头）把候选地址换成该节点的公网 IP，节点用 UDP 转发把语音接到源站。部署见 `deploy/README.md` |
@@ -229,6 +234,31 @@ SeAT 插件 `seat-rallyvox-system` 每约 30 秒用上面的接口取一次新�
 
 **默认关闭 = 与上游行为完全一致**（存储里的通知对象、`/api/state`、`/api/v1/*`、网页行为都不变）。
 
+## 按权限组发作战通知与 Bot 删组（`ALERT_GROUPS` / `BOT_GROUP_DELETE`）
+
+SeAT 把小队镜像成 RallyVox 的权限组后，作战通知也要能直接按这些组发；SeAT 删小队时，对应的组也要能删掉。两个能力各有一个默认关闭的环境变量。
+
+### 按权限组发作战通知（`ALERT_GROUPS=1`）
+
+- 网页发布表单的范围下拉多一个「按小组(权限组)」，只列出发布者「管得了」的组：OW 任意；VP 普通组 + 自己持有的密室组；MA 只能普通组（与 `canAssignGroup` 同一口径）。没有可选的组时给一行提示。
+- Bot API 也可以按组发（`alerts:write`，Bot 不限组）：`scope: { "type": "groups", "groups": ["<组 id>", …] }`。`groups` 会去重；空选择或有不存在的组 → 400 `err.alertScope`；网页端非全局发布者用 `groups` → 403 `err.alertPublish`；全局发布者选了自己管不了的组 → 403 `err.alertGroup`。
+- 目标 = `g.members` 里 `groups` 与所选组有交集的人（**含不在线**）；之后照旧去掉临时访客、去掉发布者；一个都不剩 → 400 `err.alertNobody`。
+- 通知对象里 `scope = {type:'groups', groups:[组 id…], groupNames:[发布时的组名…]}`；组名是快照，组之后被删，老通知卡片仍能显示范围。`alertView` 原样下发。
+- 开关打开时网页端 `/api/state` 多出全局字段 `alertGroups:true`，`GET /api/v1/meta` 也多出 `alertGroups:true`；`/i18n.js` 追加 `app.alert.scope.groups` / `app.alert.pickGroups` / `err.alertGroup` 的中英文文案。默认关时这些键与文案都不出现。
+
+### Bot 删除权限组（`BOT_GROUP_DELETE=1`）
+
+`DELETE /api/v1/groups/:id`（令牌权限 `members:write`）：
+
+| 情况 | 响应 |
+|---|---|
+| 开关没开 | 403 `err.botGroupDelete`（先判开关再判组，不泄露组是否存在） |
+| 组不存在 / 重复删同一个 id | 404 `err.groupMissing`（不做幂等 200，插件靠它判断「已经没了」） |
+| 被任一频道规则引用（进入 `allowedGroups` / 可见 `seeGroups` / 看人数 `peekGroups`） | 409 `err.groupInUse`，组与成员都不动 |
+| 成功 | 200 `{ok:true,groups:[{id,name}…]}`：从 `settings.groups` 移除、清掉所有成员身上的这个组、记 1 条 `log.groupDelete`（`logMeta(g,[],[id])`）、`notify()` |
+
+开关打开时 `GET /api/v1/meta` 多出 `botGroupDelete:true`；默认关时接口仍存在但一律 403，且 meta 里没有这个键。
+
 ## 部署（源站 + 入口节点）
 
 `deploy/` 里有生产落地套件：源站 compose / `.env.example`（只绑隧道地址）、节点的 UDP 转发脚本（带 SNAT）与开机 unit、1Panel / OpenResty 与 nginx 的入口反代配置，以及按顺序执行并可回滚的运行手册 `deploy/README.md`。
@@ -256,6 +286,8 @@ CONNECTION_LOG=1       # 记录进入语音时的 IP 与客户端（默认关）
 # EXTERNAL_PASSWORD_ONLY=1  # 有外部身份的账号只能由 SeAT 改用户名/密码/邮箱（默认关）
 # MEMBER_MAX=500        # 成员数上限：不设 = 500；0 = 不限
 # ALERT_FORWARD=1       # 作战通知「外推」改由 SeAT 转发（默认关；勾了外推的通知记下来给 SeAT 拉取转发到 QQ 群）
+# ALERT_GROUPS=1        # 作战通知可按权限组发（默认关；只列发布者管得了的组，目标含不在线成员）
+# BOT_GROUP_DELETE=1    # Bot 可删权限组（默认关；DELETE /api/v1/groups/:id，被频道规则引用 409、重复删 404）
 # ROOM_LEVELS=3         # 频道最多几级：不设 = 2（两级）；3 = 允许第三级（顶级 → 二级 → 三级）
 # ROOM_MAX=60           # 每个社区的频道数上限：不设 = 40；0 = 不限
 # LISTEN_MAX=6          # 频道「单向监听」来源数上限：不设 = 3；0 = 不限
@@ -287,6 +319,10 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./eve-avatar.sh                                          # EVE_AVATAR=1：avatar = eve-<账号id>-<10hex> 且不含角色 id、两个观看者成员列表一致、/files/eve-… 拉图与缓存（新鲜期/304/失败冷却/旧图兜底）、换主角色、上传头像被拒、非纯数字角色 id 不受管、手工账号不受影响、错误 <v> 与不存在账号（需 node 起假图片服务）
 ./alert-forward-off.sh                                   # ALERT_FORWARD 关闭（默认）：meta.alertForward=false、GET /api/v1/alerts 返回 enabled:false 空列表、external:true 的通知照常发布但不记 external、网页端视图无 external
 ./alert-forward.sh                                       # ALERT_FORWARD=1：meta/state 的 alertForward=true（全局字段）、只拉 external 的通知（按 at 从旧到新、字段齐全）、since/limit 过滤与校验（limit=0/since=abc → 400 err.params）、无 ops:read → 403 err.botScope、网页端视图无 external、站长网页发布也记、无 MA 权限发 external 仍 403 err.alertExternal
+./alert-groups-off.sh                                    # ALERT_GROUPS / BOT_GROUP_DELETE 关闭（默认）：按 groups 发通知 400 err.alertScope、/i18n.js 与 /api/state 无新增键 / 文案、meta 无新标志、DELETE 组 403 err.botGroupDelete
+./alert-groups.sh                                        # ALERT_GROUPS=1：按组目标（含离线、去临时访客 / 发布者）、多组并集去重、空 / 不存在组 400、VP 未持有密室组 403 / 持有后成功、CA 403 err.alertPublish、Bot 不限组、meta/state/i18n、删组后老通知仍带 groupNames 快照
+./group-delete.sh                                        # BOT_GROUP_DELETE=1：删组 200 并清掉成员身上的组、log.groupDelete、重复删 404、三条频道规则引用各 409 且组 / 成员不动、只有 members:read 403、meta 有 botGroupDelete
+node alert-groups-ui.mjs <覆盖后的 /app>                  # 无浏览器自检：范围类型 / 可选的组 / 范围文字（groups 快照与老通知不崩），需 Node ≥ 24
 ./room-levels-off.sh                                      # ROOM_LEVELS/ROOM_MAX 关闭（默认）：meta/state roomLevels=2、二级下再建 → 400 err.parentRoom、CA scope=二级 → 400 err.caScope、CA2 scope=顶级 → 400 err.ca2Scope、名称唯一性放宽（不同上级同名成功 / 同上级重名 409 / 顶级重名 409）、ROOM_MAX=40 到顶
 ./room-levels.sh                                          # ROOM_LEVELS=3 ROOM_MAX=60：三级链（path 只在第三级、三级之下不能再建）、CA 管 scope 及全部下级 / CA2 三级 scope / Bot 同步校验、连带删除（移人 + scoped 角色降级）、隐藏连带、接待频道在三级时的限制、按频道发通知连带三级、名称唯一性、ROOM_MAX=60
 ./room-order.sh                                           # 移动频道第二步（ROOM_LEVELS=3 ROOM_MAX=60）：同级插到兄弟前 / 最后、跨上级带 before、不带 before 排最后、已在位置 unchanged 且不写日志、before 非兄弟 / 自己 / 不可见 → 400 err.moveBefore、CA 在 scope 内调序而到顶层 / scope 外 403、只调序不驱逐在线的人、调序后新建排同级最后、Bot meta 顺序与排序一致、没排过序的频道没有 order、两个不同观看者的频道列表（含 order）一致

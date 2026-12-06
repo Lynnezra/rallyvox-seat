@@ -2,6 +2,14 @@
 
 本仓库是 [RallyVox](https://github.com/rallyvox/rallyvox) v0.7.0 的 SeAT 权威版覆盖层。功能说明以 [README.md](README.md) 为准，这里只记生产镜像的增量。
 
+## 2026-12-06 — `0.7.0-seat29`（作战通知「按权限组」+ Bot 删除权限组）
+
+- 新：作战通知的发布范围多一项「按小组(权限组)」（开关 `ALERT_GROUPS=1`，默认关）。目标 = 持有所选权限组的全部成员（含不在线，去掉临时访客与发布者）；只有 OW / VP / MA 能用，且只能选自己「管得了」的组（`canAssignGroup`：VP 看不到未持有的密室组，MA 不能选密室组；Bot 不限），免得借通知目标名单探出密室组的成员。通知对象里记 `scope: { type: 'groups', groups, groupNames }`，组名是发布时的快照——组被 SeAT 同步删掉后老通知仍能显示范围。网页与 Bot API（`POST /api/v1/alerts`）共用。
+- 新：Bot API `DELETE /api/v1/groups/:id`（开关 `BOT_GROUP_DELETE=1`，默认关，需 `members:write`）。上游的 `POST /api/v1/groups` 只能新建 / 改名、明确不开放删除；SeAT 插件要在 SeAT 删小队时把对应的组也删掉，所以加这个接口。语义与网页删组一致：被任一频道规则（进入 / 可见 / 看人数）引用 → 409 `err.groupInUse`；否则从社区设置里移除并清掉所有成员身上的这个组，记 `log.groupDelete`。开关没开 → 403 `err.botGroupDelete`（先判开关再判组）；不存在或重复删 → 404 `err.groupMissing`（不做幂等，插件靠它判断「已经没了」）。
+- 标志位：`GET /api/v1/meta` 仅在开关打开时多出 `alertGroups` / `botGroupDelete`（SeAT 插件据此决定能不能删组）；共享视图（`/api/state` 与增量推送）仅在 `ALERT_GROUPS=1` 时多出 `alertGroups`，前端据此显示「按小组」。新文案走 `forkStrings`，只在对应开关打开时追加。
+- 默认环境（不设这两个开关）：`/i18n.js`、`/api/v1/meta`、`/api/state` 与 seat28 逐字节一致（去掉 `now` / `lastUsedAt` 这类运行时字段后比对），路由 `DELETE /api/v1/groups/:id` 存在但一律 403。
+- 测试：新增 `alert-groups-off.sh`（20）、`alert-groups.sh`（55）、`group-delete.sh`（33）、`alert-groups-ui.mjs`（无浏览器纯函数）、`e2e/alert-groups-ui.sh`（真浏览器：下拉出现「按小组」、列出组、勾选发布、卡片显示组名；关着时没有这一项）；其余非 SFU 脚本与 SFU 套件全过。
+
 ## 2026-12-06 — `0.7.0-seat28`（移动频道第二步：同级排序）
 
 - 新：频道可**同级排序**。把频道拖到兄弟行的上沿 / 下沿 = 排到它前 / 后（中间仍是变成它的子频道）；频道设置里的「移动到…」旁边加 ▲ / ▼，可在同级可见兄弟里上移 / 下移。顺序落在频道可选字段 `order`（数字）上：同级排序键 `order ?? num ?? 0`，从没排过序的频道没有 `order` 字段，默认仍按创建时的 `num` 顺序，默认两级的数据与之前逐字节一致。

@@ -1,7 +1,20 @@
 // 作战通知:横幅、通知列表与发布表单、响应的增量更新、提醒合并与响铃、外部推送列表(在社区设置中心的「外部对接与推送」里)
 // [fork] ALERT_FORWARD=1:作战通知「外推」改由 SeAT 转发——勾选框在「配了 webhook 或开了转发」时都显示(有 webhook 照推,开了转发则记下来给 SeAT 拉取;AGPL-3.0 §5 修改声明)
-import { isGlobal, manages, roles } from '../model.js';
+// [fork seat29] ALERT_GROUPS=1:发布范围多一个「按小组(权限组)」,只列发布者管得了的组;范围显示用发布时的组名快照。(AGPL-3.0 §5 修改声明)
+import { canAssignGroup, isGlobal, manages, roles } from '../model.js';
 import { setHtml } from '../overlay-view.js';
+
+// [fork seat29] 下面三个纯函数放到模块作用域,方便无浏览器自检(tests/alert-groups-ui.mjs)直接导入验证;
+// 真正的界面逻辑仍走 initAlerts 里的闭包,这里只收窄「范围类型 / 可选的组 / 范围文字」三处判定。
+export const alertScopeTypes = (global, alertGroups) => global ? ['all', 'roles', ...(alertGroups ? ['groups'] : []), 'rooms'] : ['rooms'];
+export const assignableAlertGroups = (groups, member, rooms) => (groups || []).filter(group => canAssignGroup(member, group.id, rooms));
+export const formatAlertScope = (scope, tr, roleLabel, roomName) => {
+  if (scope.type === 'all') return tr('app.alert.scopeAll');
+  if (scope.type === 'roles') return scope.roles.map(role => roleLabel(role)).join(tr('app.list.separator'));
+  // 组名是发布时的快照;老通知没有 groupNames 时不能崩(理论上不会有 groups 老通知)
+  if (scope.type === 'groups') return (scope.groupNames || []).join(tr('app.list.separator'));
+  return scope.rooms.map(roomName).join(tr('app.list.separator'));
+};
 
 export function initAlerts(ctx) {
   const {
@@ -49,11 +62,7 @@ export function initAlerts(ctx) {
   const alertTime = alert => new Intl.DateTimeFormat(ctx.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(alert.startAt - ctx.clockOffset);
   const alertTag = alert => tr(alert.level === 'urgent' ? 'alert.urgentTag' : 'alert.tag');
   const nameOf = id => members().find(member => member.id === id)?.name || tr('app.member.left');
-  function alertScopeText(alert) {
-    if (alert.scope.type === 'all') return tr('app.alert.scopeAll');
-    if (alert.scope.type === 'roles') return alert.scope.roles.map(role => ctx.roleLabel(role)).join(tr('app.list.separator'));
-    return alert.scope.rooms.map(roomName).join(tr('app.list.separator'));
-  }
+  const alertScopeText = alert => formatAlertScope(alert.scope, tr, ctx.roleLabel, roomName);
 
   // 主区顶部横幅:只显示需要我响应的最新一条
   // 紧急优先,其次最新发布
@@ -239,7 +248,8 @@ export function initAlerts(ctx) {
     form.reset();
     const manageable = rooms().filter(room => manages(self, room));
     form.elements.room.replaceChildren(...manageable.map(room => new Option(room.name, room.id, false, room.id === (self.room && manageable.some(item => item.id === self.room) ? self.room : manageable[0]?.id))));
-    const types = isGlobal(self.role) ? ['all', 'roles', 'rooms'] : ['rooms'];
+    // [fork seat29] 只有开关打开(服务端下发 alertGroups)时全局管理者才能选「按小组」;默认环境下拉与改前一样
+    const types = alertScopeTypes(isGlobal(self.role), ctx.state.alertGroups);
     form.elements.scope.replaceChildren(...types.map(type => new Option(tr(`app.alert.scope.${type}`), type)));
     const local = new Date(serverNow() - new Date().getTimezoneOffset() * 60_000);
     form.elements.startAt.value = local.toISOString().slice(0, 16);
@@ -250,14 +260,18 @@ export function initAlerts(ctx) {
     form.elements.title.focus();
   }
 
-  // 按身份 / 按频道时列出可勾选项
+  // 按身份 / 按小组 / 按频道时列出可勾选项
   function renderAlertPick() {
     const type = alertForm.elements.scope.value;
     const pick = $('#alert-pick');
     pick.toggleAttribute('hidden', type === 'all');
+    // [fork seat29] 按小组只列发布者管得了的组(与 canAssignGroup 一致):VP 看不到未持有的密室组,MA 不能选密室组
     const options = type === 'roles' ? Object.keys(roles).map(role => [role, ctx.roleLabel(role)])
+      : type === 'groups' ? assignableAlertGroups(ctx.state.groups, ctx.state.member, rooms()).map(group => [group.id, group.name])
       : rooms().filter(room => manages(ctx.state.member, room)).map(room => [room.id, room.name]);
-    pick.innerHTML = `<legend>${tr(type === 'roles' ? 'app.alert.pickRoles' : 'app.alert.pickRooms')}</legend>${options.map(([value, label]) => `<label class="inline"><input type="checkbox" name="pick" value="${esc(value)}"><span class="truncate">${esc(label)}</span></label>`).join('')}`;
+    const legend = type === 'roles' ? 'app.alert.pickRoles' : type === 'groups' ? 'app.alert.pickGroups' : 'app.alert.pickRooms';
+    const empty = type === 'groups' && !options.length ? `<p class="empty">${tr('app.groups.empty')}</p>` : '';
+    pick.innerHTML = `<legend>${tr(legend)}</legend>${options.map(([value, label]) => `<label class="inline"><input type="checkbox" name="pick" value="${esc(value)}"><span class="truncate">${esc(label)}</span></label>`).join('')}${empty}`;
   }
 
   $('#alerts-open').onclick = () => {
@@ -282,7 +296,7 @@ export function initAlerts(ctx) {
     const startAt = form.startAt.value ? new Date(form.startAt.value).getTime() + ctx.clockOffset : undefined;
     await api('/api/alert', {
       title: form.title.value, note: form.note.value, room: form.room.value, startAt, level: form.urgent.checked ? 'urgent' : 'normal',
-      external: form.external.checked, scope: { type, ...(type === 'roles' && { roles: picked }), ...(type === 'rooms' && { rooms: picked }) },
+      external: form.external.checked, scope: { type, ...(type === 'roles' && { roles: picked }), ...(type === 'groups' && { groups: picked }), ...(type === 'rooms' && { rooms: picked }) },
     });
     alertForm.hidden = true;
     notify(tr('app.alert.published'));

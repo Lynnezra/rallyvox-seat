@@ -12,13 +12,14 @@
 // [fork 2026-12 seat22-A] 开关 ALERT_FORWARD=1（默认关）：作战通知「外推」改由 SeAT 转发。GET /api/v1/meta 多出 alertForward；新增 GET /api/v1/alerts（ops:read）拉取勾了外推的通知。
 // [fork 2026-12 seat23] ROOM_LEVELS=3：CA / CA2 作用范围校验放宽、GET /api/v1/meta 多出 roomLevels、频道访问规则与受影响的移人按任意深度（AGPL-3.0 §5 修改声明）。
 // [fork 2026-12 seat24] LISTEN_MAX:频道「单向监听」来源个数上限可配置(默认 3)。/i18n.js 末尾按 listenMax !== 3 追加 err.listenLimit / app.room.listenFrom 的文案覆盖,默认环境下追加内容与现在逐字节一致(AGPL-3.0 §5 修改声明)。
+// [fork 2026-12 seat29] ALERT_GROUPS / BOT_GROUP_DELETE:meta 仅在开关打开时多出 alertGroups / botGroupDelete;新增 DELETE /api/v1/groups/:id(默认关)。(AGPL-3.0 §5 修改声明)
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
 import { t } from '../public/i18n.js';
 import { activeSeconds, canHaveChildren, hasSeeRule, isGlobal, levelOf, maxGroups, roles, roomPath, ruleGroups } from '../public/model.js';
 import { sortRooms } from '../public/room-move.js';
-import { alertForwardEnabled, altGroups, backupStatus, banned, body, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, externalPolicyOf, extraOrigins, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, listenMax, localRequest, logMeta, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, roomLevels, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
+import { alertForwardEnabled, alertGroupsEnabled, altGroups, backupStatus, banned, body, botGroupDeleteEnabled, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, externalPolicyOf, extraOrigins, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, listenMax, localRequest, logMeta, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, roomLevels, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
 import { createTempLink, hashPassword, purgeGuildTemps, revokeTempLink, usernamePattern, validPassword } from './auth.mjs';
@@ -217,13 +218,18 @@ const forkStrings = {
     'app.room.moveTo': '移动到…', 'app.room.moveTop': '顶层', 'app.room.moveHere': '移动',
     'app.room.moveDropTop': '移到顶层', 'app.room.moveConfirmHidden': '移动「{room}」会改变隐藏状态，确定继续吗？',
     // [fork] 同级排序（FRONT2）：频道设置里 ▲ / ▼ 按钮的悬停 / 无障碍标签
-    'app.room.moveUp': '上移', 'app.room.moveDown': '下移' },
+    'app.room.moveUp': '上移', 'app.room.moveDown': '下移',
+    // [fork seat29] 只在对应开关打开时合并,默认环境 /i18n.js 逐字节不变
+    ...(alertGroupsEnabled && { 'app.alert.scope.groups': '按小组(权限组)', 'app.alert.pickGroups': '选择小组(权限组)', 'err.alertGroup': '不能向所选权限组发作战通知。' }),
+    ...(botGroupDeleteEnabled && { 'err.botGroupDelete': 'Bot 删除权限组未开启。' }) },
   en: { 'ui.botScopeAdmin': 'Manage admin (OW/VP/MA) roles and passwords (the server needs BOT_MANAGE_PROTECTED)', 'app.bot.scope.members:admin': 'Admins',
     'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
     'app.profile.avatarManaged': "Your avatar is your EVE main character's portrait (synced from SeAT).",
     'app.room.moveTo': 'Move to…', 'app.room.moveTop': 'Top level', 'app.room.moveHere': 'Move',
     'app.room.moveDropTop': 'Move to top level', 'app.room.moveConfirmHidden': 'Moving "{room}" changes its hidden state. Continue?',
-    'app.room.moveUp': 'Move up', 'app.room.moveDown': 'Move down' },
+    'app.room.moveUp': 'Move up', 'app.room.moveDown': 'Move down',
+    ...(alertGroupsEnabled && { 'app.alert.scope.groups': 'By group', 'app.alert.pickGroups': 'Groups', 'err.alertGroup': 'You cannot send an alert to the selected group.' }),
+    ...(botGroupDeleteEnabled && { 'err.botGroupDelete': 'Deleting groups via the bot API is not enabled.' }) },
 };
 // [fork] LISTEN_MAX 的界面文案:只有上限不是默认的 3 时才追加覆盖(默认环境下 forkStringsSnippet 的输出与现在逐字节一致)。
 // 数字写死在上游 i18n/server.js 的 err.listenLimit 与 i18n/app.js 的 app.room.listenFrom(CRLF 大文件,不整文件覆盖),这里照现有 seat13 的做法按需覆盖。
@@ -477,6 +483,9 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
       tokenScopes: token.scopes,
       // [fork] ALERT_FORWARD 是否打开(供 SeAT 插件决定要不要拉取作战通知外推)
       alertForward: alertForwardEnabled,
+      // [fork seat29] 仅开关打开时出现:SeAT 插件据此判断服务端是否允许删组 / 按组发通知
+      ...(botGroupDeleteEnabled && { botGroupDelete: true }),
+      ...(alertGroupsEnabled && { alertGroups: true }),
       // [fork] ROOM_LEVELS(供 SeAT 插件决定 CA 作用范围可选哪些层级)
       roomLevels,
     });
@@ -613,6 +622,23 @@ async function botRoute(req, res, path, searchParams, { token, g }) {
     const purged = revokeTempLink(g, actor, tail('/api/v1/temp-links/'), ['1', 'true'].includes(searchParams.get('purge')));
     notify();
     return reply(res, 200, { ok: true, purged });
+  }
+  // [fork seat29] BOT_GROUP_DELETE=1:Bot 删除权限组(默认关,开关没开先拒绝,免得靠 404 / 409 探测组是否存在)。
+  // 语义与网页 /api/guild-groups 的 delete 完全一致:被任一频道规则引用则 409,否则删组并清掉所有成员身上的这个组,记 1 条日志。
+  // 不做幂等:重复删同一个 id 第二次是 404,SeAT 插件据此判断「已经没了」。
+  if (req.method === 'DELETE' && path.startsWith('/api/v1/groups/')) {
+    need('members:write');
+    if (!botGroupDeleteEnabled) reject(403, 'err.botGroupDelete');
+    const id = tail('/api/v1/groups/');
+    const list = g.settings.groups || [];
+    const group = list.find(item => item.id === id);
+    if (!group) reject(404, 'err.groupMissing');
+    if (g.rooms.some(room => ruleGroups(room).includes(group.id))) reject(409, 'err.groupInUse');
+    const members = g.members.map(item => (item.groups?.includes(group.id) ? { ...item, groups: item.groups.filter(groupId => groupId !== group.id) } : item));
+    const groups = list.filter(item => item !== group);
+    persistGuild(g, withLog({ ...g, settings: { ...g.settings, groups }, members }, actor, 'log.groupDelete', { name: group.name }, '', {}, logMeta(g, [], [group.id])));
+    notify();
+    return reply(res, 200, { ok: true, groups: groups.map(({ id, name }) => ({ id, name })) });
   }
   if (req.method !== 'POST') reject(404, 'err.notFound');
   // 批量同步放宽到 256 KB(100 人的身份列表),其余接口仍是默认 32 KB
