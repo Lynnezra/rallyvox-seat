@@ -4,6 +4,7 @@
 // [fork] ALERT_FORWARD=1：作战通知「外推」改由 SeAT 转发。alertForward 是全局布尔,放进 sharedView / sharedFields(参考 emailVerify),alertView 剔除 external 不下发网页端
 // [fork seat24] LISTEN_MAX:频道「单向监听」的来源个数上限改成可配置(默认 3 与上游一致)。(AGPL-3.0 §5 修改声明)
 // [fork seat29] ALERT_GROUPS / BOT_GROUP_DELETE:作战通知可按权限组发布、Bot 可删权限组(默认都关)。开关只在这里读一次,其余模块用导出的布尔值。(AGPL-3.0 §5 修改声明)
+// [fork seat30] ROSTER_BY_ROLE=1:右侧成员栏只按职位列出已绑定成员,隐藏在线 / 离线与未绑定成员;网页共享视图不再下发 online(默认关,开关只在这里读一次)。(AGPL-3.0 §5 修改声明)
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { membershipKeys, openStore } from '../store.mjs';
@@ -200,6 +201,8 @@ export const alertForwardEnabled = process.env.ALERT_FORWARD === '1';
 // 两个都是全局开关,读环境变量只在这里做一次;默认关 = 与上游逐字节一致(下发的标志位 / 文案 / 路由行为都不出现)
 export const alertGroupsEnabled = process.env.ALERT_GROUPS === '1';
 export const botGroupDeleteEnabled = process.env.BOT_GROUP_DELETE === '1';
+// [fork seat30] 成员栏按职位列人的显示开关;全局布尔,与 alertGroups 并列,默认关时不进任何响应。
+export const rosterByRoleEnabled = process.env.ROSTER_BY_ROLE === '1';
 const mergedMembers = new WeakMap();
 function mergeMember(user, membership) {
   const hit = mergedMembers.get(membership);
@@ -554,10 +557,18 @@ export function publicMember(member) {
   };
 }
 
+// [fork seat30] 网页共享视图的成员视图:开关打开时在 publicMember 的结果上去掉 online(有没有网页连接)。
+// 只在这一层去掉;publicMember 本身、Bot API 的 botMember 与管理者工具照旧保留 online。
+// 开关关着时直接复用 publicMember(同一函数引用),默认环境的成员对象与改前逐字节一致。
+const webMember = rosterByRoleEnabled
+  ? member => { const { online, ...rest } = publicMember(member); return rest; }
+  : publicMember;
+
 function sharedView(g) {
   const guild = guildView(g);
   // [fork seat29] alertGroups 仅开关打开时下发;默认环境里这个键不存在,保证 /api/state 与改前逐字节一致
-  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(publicMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), alertForward: alertForwardEnabled, ...(alertGroupsEnabled && { alertGroups: true }), roomLevels, siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
+  // [fork seat30] rosterByRole 同理:只在开关打开时与 alertGroups 并列出现,默认环境不新增键;成员列表也改走网页视图
+  return { label: guild.name, guild, rooms: g.rooms.map(roomView), members: g.members.map(webMember), groups: g.settings.groups || [], iceRelayOnly: iceRelayOnly(), sfu: sfuBin ? sfuSlots : 0, emailVerify: emailVerifyRequired(), alertForward: alertForwardEnabled, ...(alertGroupsEnabled && { alertGroups: true }), ...(rosterByRoleEnabled && { rosterByRole: true }), roomLevels, siteName: data.system.siteName || '', baseDomain: baseDomain(), allowGuildSlug: data.system.allowGuildSlug === true };
 }
 // 推送用:某社区的共享视图 + 按 id 查表(不下发),一次推送内浏览同一社区的连接共用
 export function sharedLookup(g) {
@@ -777,13 +788,13 @@ export function altGroups(g) {
 // 快照:g 是正在浏览的社区。skip:推送时数据源没变的个人列表不再计算(调用方沿用上次的指纹)
 export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
   const { shared, publicById, ownById } = lookup;
-  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, alertForward: shared.alertForward, ...(alertGroupsEnabled && { alertGroups: true }), roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
+  if (!id) return { label: shared.label, guild: shared.guild, member: null, account: null, emailVerify: shared.emailVerify, alertForward: shared.alertForward, ...(alertGroupsEnabled && { alertGroups: true }), ...(rosterByRoleEnabled && { rosterByRole: true }), roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, needsSetup: needsSetup() };
   const user = userById(id);
   // 临时访客本人的成员视图带上绑定的频道(共享规则据此只放行这 1 个频道)
   const self = ownById.get(id)?.temp ? { ...publicById.get(id), temp: ownById.get(id).temp } : publicById.get(id);
   const personal = { account: accountView(user), guilds: skip.guilds ? undefined : guildSummaries(id), voice: voiceOf(id, g?.id), superAdmin: Boolean(user?.superAdmin), canCreateGuild: canCreateGuild(user), now: Date.now() };
   // 不是该社区成员(一个社区都没加入,或在看还没加入的社区):只给公开资料与本人账号
-  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, alertForward: shared.alertForward, ...(alertGroupsEnabled && { alertGroups: true }), roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
+  if (!self) return { label: shared.label, guild: shared.guild, member: null, rooms: [], members: [], messages: [], reads: {}, iceRelayOnly: shared.iceRelayOnly, sfu: shared.sfu, emailVerify: shared.emailVerify, alertForward: shared.alertForward, ...(alertGroupsEnabled && { alertGroups: true }), ...(rosterByRoleEnabled && { rosterByRole: true }), roomLevels: shared.roomLevels, siteName: shared.siteName, baseDomain: shared.baseDomain, allowGuildSlug: shared.allowGuildSlug, ...personal };
   const visibleRooms = skip.messages || new Set(shared.rooms.filter(room => canEnter(self, room, shared.guild, shared.rooms)).map(room => room.id));
   // 防间谍:本人看不到的频道与语音位置不下发
   const privacy = privacyView(self, lookup);
@@ -820,7 +831,8 @@ export function snapshot(id, g, lookup = sharedLookup(g), skip = {}) {
 export const sharedLists = ['members', 'rooms'];
 export const personalLists = ['messages', 'alerts', 'invites', 'bans', 'logs', 'guilds'];
 // [fork seat29] 开关关着时数组与上游完全一样;打开才把 alertGroups 纳入共享字段,让增量推送带上它
-export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', ...(alertGroupsEnabled ? ['alertGroups'] : []), 'roomLevels', 'siteName', 'baseDomain', 'allowGuildSlug'];
+// [fork seat30] rosterByRole 同样只在开关打开时纳入;默认环境的共享字段 / 增量指纹不变
+export const sharedFields = ['label', 'guild', 'groups', 'iceRelayOnly', 'sfu', 'emailVerify', 'alertForward', ...(alertGroupsEnabled ? ['alertGroups'] : []), ...(rosterByRoleEnabled ? ['rosterByRole'] : []), 'roomLevels', 'siteName', 'baseDomain', 'allowGuildSlug'];
 export const personalFields = ['member', 'account', 'reads', 'webhooks', 'plugins', 'botTokens', 'externalPolicy', 'altUserIds', 'voice', 'superAdmin', 'canCreateGuild'];
 // 存储层不可变更新:同一对象引用的序列化结果不变,按引用缓存,300 人时 notify() 不再重复序列化
 const jsonCache = new WeakMap();

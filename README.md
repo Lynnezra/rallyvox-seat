@@ -23,6 +23,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 - **EVE 主角色肖像当头像（`EVE_AVATAR=1`）**：SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由 RallyVox 服务端拉取并缓存、同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id；手工账号 / 没有 EVE 身份的账号不受影响。
 - **作战通知外推改由 SeAT 转发（`ALERT_FORWARD=1`）**：勾了「外推」的通知不再（也不只）直接推到各平台群机器人，而是被记下来，由 SeAT 插件定时拉取并经 QQ 机器人转发到 QQ 群。RallyVox 自己不直连 QQ；原有的 webhook 外推照旧，两条路可以同时存在。
 - **按权限组发作战通知（`ALERT_GROUPS=1`）**：发布范围在全员 / 身份 / 频道之外多一个「按小组(权限组)」，可以联动 SeAT 小队镜像出来的组。通知发给持有所选组的**全部成员（含不在线）**，临时访客与发布者照旧剔除；只有 OW / VP / MA 能用，且只能选自己「管得了」的组（VP 未持有的密室组、MA 不能选的密室组都选不了，防止借通知目标探出密室成员）。
+- **成员栏只按职位列人（`ROSTER_BY_ROLE=1`）**：右侧成员栏按身份（站长 → … → 访客）列出所有已绑定（有 EVE 主角色）的成员，不显示在线 / 离线、说话状态或所在频道，也没有「离线」分组；未绑定成员（站长手工账号、临时访客等）不显示。资料卡与手机底部「成员」角标也不再显示在线状态。**服务端不再向网页下发成员的「在线」标志（`online`）**；Bot API 的成员列表（SeAT 点名用）与管理者工具里的在线信息保留。频道树里「谁在语音里」（`room` / `talking`）照旧，受「看人数」等权限约束。仍能推断出在线的渠道：在语音里的人（频道树）、聊天里「正在输入」、管理者专用的连接记录 / 审计页。
 - **Bot 删除权限组（`BOT_GROUP_DELETE=1`）**：SeAT 删小队时可通过 `DELETE /api/v1/groups/:id` 删掉对应权限组；被任一频道规则（进入 / 可见 / 看人数）引用的组拒绝删除（409），重复删同一个 id 是 404（插件据此判断「已经没了」）。默认关闭，关着时路由也返回 403，不泄露组是否存在。
 - **三级频道（`ROOM_LEVELS=3`）与频道数上限（`ROOM_MAX`）**：频道从两级放宽到三级（联盟 → 各军团 → 各军团的会议室 / 集结），CA 管自己 scope 及其全部下级；连带删除 / 隐藏 / 喊话 / 禁言都按任意深度。名称唯一性放宽为「同一上级之下不重名」。频道数上限从写死的 40 改成可配。详见下文「三级频道」。
 - **多入口、源站不暴露**：语音源站只绑隧道地址，玩家经多个入口节点进来；服务端按玩家访问的入口主机名改写语音候选地址。开启 `BOT_API_LOCAL_ONLY=1` 后 Bot API 只收内网直连（带公网反代头一律拒绝，连令牌有没有效都探测不出）。配套的部署套件见 `deploy/`。
@@ -62,6 +63,7 @@ RallyVox 本体版权属其作者，许可证 **AGPL-3.0-only**（见 `LICENSE`�
 | `EVE_AVATAR=1` | SeAT 同步来的账号头像 = 该账号 EVE 主角色的肖像（和 Mumble 一致）。由服务端拉取并缓存、经 `/files/eve-…` 同源提供，浏览器不直连 CCP 的 CDN；头像 URL 不含角色 id，主角色换了 URL 就变、浏览器缓存自然失效。默认关闭 = 与上游一致（头像仍是自己上传的普通文件）；手工账号 / 无 EVE 身份的账号不受影响。详情见下文「EVE 主角色肖像当头像」 |
 | `ALERT_FORWARD=1` | 作战通知「外推」改由 SeAT 转发：勾了外推的通知被记下来（通知对象多一个可选字段 `external:true`），SeAT 插件经 `GET /api/v1/alerts` 拉取后转发到 QQ 群。原有 webhook 外推照旧（两条路可同时存在）。默认关闭 = 与上游逐字节一致。详情见下文「作战通知外推改由 SeAT 转发」 |
 | `ALERT_GROUPS=1` | 作战通知可按权限组发布（默认关）：范围类型 `groups`，`scope.groups` 是组 id、`scope.groupNames` 是发布时的组名快照（组被 SeAT 同步删掉后老通知仍能显示范围）。目标 = 持有所选组之一的全部成员（含不在线；临时访客与发布者剔除）。只有 OW / VP / MA 能用，且每个所选组都要通过 `canAssignGroup`（VP 只能选自己持有的密室组，MA 不能选密室组）；空选择 / 不存在的组 400 `err.alertScope`，选了自己管不了的组 403 `err.alertGroup`。开关打开时 `/api/state` 多出 `alertGroups:true`、`GET /api/v1/meta` 多出 `alertGroups:true`，`/i18n.js` 追加对应文案；默认关 = 逐字节一致 |
+| `ROSTER_BY_ROLE=1` | 右侧成员栏只按身份列出已绑定（有 EVE 主角色）的成员（默认关）：不显示在线 / 离线、说话状态与所在频道，也没有「离线」分组；未绑定成员（站长手工账号、临时访客等）不显示。资料卡与手机底部「成员」角标不再显示在线状态，人数栏只显示名单总人数，组头人数仍按人数统计可见范围显示。**服务端不再向网页下发成员的 `online`**；Bot API 的成员列表（SeAT 点名用）与管理者工具里的在线信息保留。频道树里「谁在语音里」（`room` / `talking`）照旧、受「看人数」等权限约束；仍能推断出在线的渠道：在语音里的人（频道树）、聊天里「正在输入」、管理者专用的连接记录 / 审计页。开关打开时 `/api/state` 多出 `rosterByRole:true` 且成员对象不含 `online`，`/i18n.js` 追加 `app.roster.countRoles` 与去掉「在线」的临时访客文案；默认关 = 逐字节一致 |
 | `BOT_GROUP_DELETE=1` | Bot 可删权限组（默认关）：`DELETE /api/v1/groups/:id`（`members:write`）。开关没开先 403 `err.botGroupDelete`（不泄露组是否存在）；组不存在 404 `err.groupMissing`；被任一频道规则（进入 / 可见 / 看人数）引用 409 `err.groupInUse`；成功则从 `settings.groups` 移除、清掉所有成员身上的这个组、记 `log.groupDelete`，返回 `200 {ok:true,groups:[{id,name}…]}`。重复删同一个 id 第二次是 404（不做幂等）。开关打开时 `GET /api/v1/meta` 多出 `botGroupDelete:true`；默认关 = 逐字节一致 |
 | `ROOM_LEVELS=<n>` | 频道最多几级，默认 `2`（与上游一致），只认 `2` 或 `3`，其它一律按 `2`。`3` = 允许第三级（顶级 → 二级 → 三级，3 级就够）。第 1、2 级频道**不存任何新字段**（由 `parent` 推导），只有第 3 级存 `path`，所以 `ROOM_LEVELS=2` 时存储与下发和上游逐字节一致。`GET /api/v1/meta` 与 `/api/state` 多出数字字段 `roomLevels`。详见下文「三级频道」 |
 | `ROOM_MAX=<n>` | 每个社区的频道数上限，默认 `40`（与上游一致）。写法同 `MEMBER_MAX`：`0` / `unlimited` / `infinite` = 不限，其它按正整数，非法按默认 40。到顶后新建被拒（409 `err.roomLimit`），报错文案不变 |
@@ -288,6 +290,7 @@ CONNECTION_LOG=1       # 记录进入语音时的 IP 与客户端（默认关）
 # ALERT_FORWARD=1       # 作战通知「外推」改由 SeAT 转发（默认关；勾了外推的通知记下来给 SeAT 拉取转发到 QQ 群）
 # ALERT_GROUPS=1        # 作战通知可按权限组发（默认关；只列发布者管得了的组，目标含不在线成员）
 # BOT_GROUP_DELETE=1    # Bot 可删权限组（默认关；DELETE /api/v1/groups/:id，被频道规则引用 409、重复删 404）
+# ROSTER_BY_ROLE=1      # 右侧成员栏只按职位列出已绑定成员（默认关；不显示在线/离线与未绑定成员，网页共享视图不再下发 online）
 # ROOM_LEVELS=3         # 频道最多几级：不设 = 2（两级）；3 = 允许第三级（顶级 → 二级 → 三级）
 # ROOM_MAX=60           # 每个社区的频道数上限：不设 = 40；0 = 不限
 # LISTEN_MAX=6          # 频道「单向监听」来源数上限：不设 = 3；0 = 不限
@@ -322,6 +325,9 @@ OWNER_CODE=<实例 .env 里的 OWNER_CODE> ./bootstrap.sh   # 开服向导 → �
 ./alert-groups-off.sh                                    # ALERT_GROUPS / BOT_GROUP_DELETE 关闭（默认）：按 groups 发通知 400 err.alertScope、/i18n.js 与 /api/state 无新增键 / 文案、meta 无新标志、DELETE 组 403 err.botGroupDelete
 ./alert-groups.sh                                        # ALERT_GROUPS=1：按组目标（含离线、去临时访客 / 发布者）、多组并集去重、空 / 不存在组 400、VP 未持有密室组 403 / 持有后成功、CA 403 err.alertPublish、Bot 不限组、meta/state/i18n、删组后老通知仍带 groupNames 快照
 ./group-delete.sh                                        # BOT_GROUP_DELETE=1：删组 200 并清掉成员身上的组、log.groupDelete、重复删 404、三条频道规则引用各 409 且组 / 成员不动、只有 members:read 403、meta 有 botGroupDelete
+./roster-roles-off.sh                                    # ROSTER_BY_ROLE 关闭（默认）：/api/state（站长 / 未登录）没有 rosterByRole 键、成员仍有 online、Bot API 也有、/i18n.js 没有新文案
+./roster-roles.sh                                        # ROSTER_BY_ROLE=1：站长 / 未登录 state 都有 rosterByRole:true、成员字段集合 = 默认字段集合去掉 online、Bot API 仍有 online（SSE 连上/断开时 true/false 且网页成员对象不变）、/i18n.js 的新文案
+node roster-roles-ui.mjs                                  # 成员栏纯函数自检（无浏览器）：绑定过滤、按 roles 顺序分组、组内按名字排序、在线不提前、不改共享列表
 node alert-groups-ui.mjs <覆盖后的 /app>                  # 无浏览器自检：范围类型 / 可选的组 / 范围文字（groups 快照与老通知不崩），需 Node ≥ 24
 ./room-levels-off.sh                                      # ROOM_LEVELS/ROOM_MAX 关闭（默认）：meta/state roomLevels=2、二级下再建 → 400 err.parentRoom、CA scope=二级 → 400 err.caScope、CA2 scope=顶级 → 400 err.ca2Scope、名称唯一性放宽（不同上级同名成功 / 同上级重名 409 / 顶级重名 409）、ROOM_MAX=40 到顶
 ./room-levels.sh                                          # ROOM_LEVELS=3 ROOM_MAX=60：三级链（path 只在第三级、三级之下不能再建）、CA 管 scope 及全部下级 / CA2 三级 scope / Bot 同步校验、连带删除（移人 + scoped 角色降级）、隐藏连带、接待频道在三级时的限制、按频道发通知连带三级、名称唯一性、ROOM_MAX=60
@@ -347,6 +353,7 @@ e2e/account-form.sh                                     # 真浏览器：「账�
 e2e/same-room.sh                                        # 真浏览器两人：同频道才有的功能（进出提示音、触屏资料卡音量条）照常，别人的频道不显示、不因谁先连上而泄露（RV_FIRST=A|B、RV_TOUCH=1 各跑一遍）
 e2e/eve-avatar.sh                                       # 真浏览器：EVE 主角色肖像当头像（成员面板 A/B 头像 <img> 以 /files/eve- 开头且真的加载、C 是首字母占位；B 的编辑资料隐藏更换头像按钮并显示 SeAT 同步提示、C 的按钮可见；全程无页面错误）
 e2e/alert-forward-ui.sh                                 # 真浏览器：作战通知「外推」勾选框的可见性（ALERT_FORWARD=1 时可见、不设时不可见；实例没有任何 webhook）、勾上发布后 GET /api/v1/alerts 里出现它；全程无页面错误（脚本自己用 dev-instance.sh 起两个一次性实例）
+e2e/roster-roles.sh                                     # 真浏览器：成员栏按职位列已绑定成员（ROSTER_BY_ROLE=1）——身份组顺序、组内按名字排、无在线/离线文字与 offline 类、资料卡不写在线/离线、临时访客链接对话框没有「人在线」；关闭实例仍有离线分组（脚本自己用 dev-instance.sh 起两个一次性实例）
 e2e/room-levels.sh                                      # 真浏览器：三级频道（ROOM_LEVELS=3）——右键顶级/二级「添加子频道」、三级没有；三级缩进比二级大 16px；「新建频道」上级下拉没有三级；喊话目标有「含子频道」；两个军团下各建同名「会议室」；默认两级实例二级右键没有「添加子频道」（脚本自己用 dev-instance.sh 起两个一次性实例）
 ```
 

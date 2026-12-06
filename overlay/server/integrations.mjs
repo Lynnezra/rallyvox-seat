@@ -13,13 +13,14 @@
 // [fork 2026-12 seat23] ROOM_LEVELS=3：CA / CA2 作用范围校验放宽、GET /api/v1/meta 多出 roomLevels、频道访问规则与受影响的移人按任意深度（AGPL-3.0 §5 修改声明）。
 // [fork 2026-12 seat24] LISTEN_MAX:频道「单向监听」来源个数上限可配置(默认 3)。/i18n.js 末尾按 listenMax !== 3 追加 err.listenLimit / app.room.listenFrom 的文案覆盖,默认环境下追加内容与现在逐字节一致(AGPL-3.0 §5 修改声明)。
 // [fork 2026-12 seat29] ALERT_GROUPS / BOT_GROUP_DELETE:meta 仅在开关打开时多出 alertGroups / botGroupDelete;新增 DELETE /api/v1/groups/:id(默认关)。(AGPL-3.0 §5 修改声明)
+// [fork seat30] ROSTER_BY_ROLE=1:成员栏按职位列已绑定成员、网页共享视图不传 online(默认关);/i18n.js 仅在开关打开时追加 app.roster.countRoles 与去掉「在线」的临时访客文案。(AGPL-3.0 §5 修改声明)
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as eve from '../plugins/eve.mjs';
 import { t } from '../public/i18n.js';
 import { activeSeconds, canHaveChildren, hasSeeRule, isGlobal, levelOf, maxGroups, roles, roomPath, ruleGroups } from '../public/model.js';
 import { sortRooms } from '../public/room-move.js';
-import { alertForwardEnabled, alertGroupsEnabled, altGroups, backupStatus, banned, body, botGroupDeleteEnabled, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, externalPolicyOf, extraOrigins, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, listenMax, localRequest, logMeta, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, roomLevels, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
+import { alertForwardEnabled, alertGroupsEnabled, altGroups, backupStatus, banned, body, botGroupDeleteEnabled, clearTalk, closeRevokedStreams, data, demoteGuest, digest, escapeHtml, eveConfig, evictUnwelcome, externalPolicyOf, extraOrigins, finishKick, guildData, guildIdsOf, guildLang, guildView, kickMember, limitMember, listenMax, localRequest, logMeta, memberIn, memberMax, notice, notify, origin, overlays, persist, persistGuild, pickGuild, presence, publicMember, receptionRoom, recentErrors, registerLimiter, reject, reply, roomLevels, rosterByRoleEnabled, secure, sfuBin, startSession, store, streams, tell, termParams, text, trustProxy, turnInfo, userById, weekSeconds, withLog } from './core.mjs';
 import { sfuLocalOnly, sfuStatus } from './sfu.mjs';
 import { publishAlert } from './alerts.mjs';
 import { createTempLink, hashPassword, purgeGuildTemps, revokeTempLink, usernamePattern, validPassword } from './auth.mjs';
@@ -221,6 +222,8 @@ const forkStrings = {
     'app.room.moveUp': '上移', 'app.room.moveDown': '下移',
     // [fork seat29] 只在对应开关打开时合并,默认环境 /i18n.js 逐字节不变
     ...(alertGroupsEnabled && { 'app.alert.scope.groups': '按小组(权限组)', 'app.alert.pickGroups': '选择小组(权限组)', 'err.alertGroup': '不能向所选权限组发作战通知。' }),
+    // [fork seat30] 成员对象不再带 online,临时访客数不出「在线」,文案去掉这部分;开关关着时不合并,保持上游原文案
+    ...(rosterByRoleEnabled && { 'app.roster.countRoles': '共 {total} 人', 'app.temp.summary': '{room} · 已用 {uses} · {time} 到期', 'app.temp.purgeAll': '一键清退全部临时访客({count} 人)' }),
     ...(botGroupDeleteEnabled && { 'err.botGroupDelete': 'Bot 删除权限组未开启。' }) },
   en: { 'ui.botScopeAdmin': 'Manage admin (OW/VP/MA) roles and passwords (the server needs BOT_MANAGE_PROTECTED)', 'app.bot.scope.members:admin': 'Admins',
     'app.account.externalManaged': 'This account is managed by SeAT. Change your username and password on the "My RallyVox" page in SeAT.',
@@ -229,6 +232,7 @@ const forkStrings = {
     'app.room.moveDropTop': 'Move to top level', 'app.room.moveConfirmHidden': 'Moving "{room}" changes its hidden state. Continue?',
     'app.room.moveUp': 'Move up', 'app.room.moveDown': 'Move down',
     ...(alertGroupsEnabled && { 'app.alert.scope.groups': 'By group', 'app.alert.pickGroups': 'Groups', 'err.alertGroup': 'You cannot send an alert to the selected group.' }),
+    ...(rosterByRoleEnabled && { 'app.roster.countRoles': '{total} members', 'app.temp.summary': '{room} · used {uses} · expires {time}', 'app.temp.purgeAll': 'Remove all temporary guests ({count})' }),
     ...(botGroupDeleteEnabled && { 'err.botGroupDelete': 'Deleting groups via the bot API is not enabled.' }) },
 };
 // [fork] LISTEN_MAX 的界面文案:只有上限不是默认的 3 时才追加覆盖(默认环境下 forkStringsSnippet 的输出与现在逐字节一致)。

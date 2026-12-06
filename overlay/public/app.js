@@ -1,3 +1,4 @@
+// [fork seat30] ROSTER_BY_ROLE=1:右侧成员栏只按职位列出已绑定成员,不显示在线 / 离线,也不列未绑定成员;按职位分支不再读成员的 online。(AGPL-3.0 §5 修改声明)
 import { assignable, canChangeRole, canDeleteMessage, canDeleteRoom, canEnter, canHaveChildren, canHear, canPeekRoom, canSeeCounts, canSeeRoom, canSeeTotal, canKickGuild, canModerate, canMoveTo, canPersonalListen, canPriority, canShout, canShoutTo, canSpeakIn, guestCanTalk, hiddenIn, hubCookie, isPrioritySpeaker, localizedInitialRooms, isGlobal, isMutedIn, manages, modes, rank, readHubGuilds, roles, roomPath } from './model.js';
 import { activeSeconds, canUseNameColor, hoursToNext, levelIcons, nameColors } from './model.js';
 // [fork] 频道移动：界面只在候选落点上调用纯函数 moveError 判断能否放下，服务端仍会完整校验
@@ -11,6 +12,8 @@ import { initComposer } from './app/composer.js';
 import { initAlerts } from './app/alerts.js';
 import { initIntegrations } from './app/integrations.js';
 import { initMobile } from './app/mobile.js';
+// [fork seat30] 成员栏的过滤 / 分组 / 排序纯函数(可在 Node 里单测)
+import { rosterByRole } from './roster-roles.js';
 
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -415,18 +418,41 @@ function renderTree() {
 // 右侧成员:按身份分组,在线优先(Discord 式)
 function renderRoster() {
   const list = members();
-  const online = list.filter(member => member.online).length;
+  // [fork seat30] 仅登录且已在该社区时才走新分支:未登录的演示数据、浏览未加入社区时保持上游行为(别把演示成员过滤空)
+  const byRole = Boolean(state.rosterByRole && state.member);
+  const roster = byRole ? rosterByRole(list, Object.keys(roles), lang) : null;
+  // [fork seat30] 开关打开时网页成员没有 online 键,只在上游的默认分支 / 默认计数里读它
+  const online = byRole ? 0 : list.filter(member => member.online).length;
   // 人数(在线 / 总数、各分组人数)默认只给 MA 及以上看;社区设了人数统计可见范围时按它(设成 VP 或 OW 时 MA 也看不到)
   const showCount = canSeeTotal(state.member, state.guild);
   const count = $('#member-count');
   count.hidden = !showCount;
-  setText(count, showCount ? `${online}/${list.length}` : '');
-  const countTip = showCount ? tr('app.roster.count', { online, total: list.length }) : '';
+  const total = byRole ? roster.total : list.length;
+  // [fork seat30] 按职位列人时只显示名单总人数;旧的「在线/总数」只留在默认分支
+  setText(count, showCount ? (byRole ? String(total) : `${online}/${list.length}`) : '');
+  const countTip = showCount ? (byRole ? tr('app.roster.countRoles', { total }) : tr('app.roster.count', { online, total })) : '';
   if (count.dataset.tip !== countTip) count.dataset.tip = countTip;
+  const rows = [];
+  if (byRole) {
+    for (const group of roster.groups) {
+      rows.push({ key: `group:${group.role}`, html: `<div class="role-group">${roleLabel(group.role)}${showCount ? ` — ${group.members.length}` : ''}</div>` });
+      for (const member of group.members) {
+        const canEdit = state.member && menuItems(member).some(item => item.action !== 'dm');
+        // 头像 / 名字 / 等级照旧,但「在线 / 离线、所在频道、说话状态」都是在线信息:传给 avatar 的拷贝强制在线、不讲话,
+        // 这样不会出现 offline 类或说话高亮,也不需要给成员对象新增字段。
+        const shown = { ...member, online: true, talking: null };
+        const contents = `${avatar(shown)}<span class="member-name"><strong class="truncate" title="${esc(fullName(shown))}">${nameHtml(shown, 'truncate', true, true)}${activeDot(shown)}</strong><small>${levelHtml(shown)}</small></span>${tempTag(shown)}${mutedMark(shown)}${roleIcon(shown)}`;
+        const cls = 'member-row';
+        const html = canEdit ? `<button class="${cls}" type="button" data-member="${member.id}"${canMoveMember(member) ? ' draggable="true"' : ''} aria-haspopup="menu" title="${tr('app.member.manageHint')}" aria-label="${tr('app.roster.manage', { name: esc(member.name) })}">${contents}</button>` : `<div class="${cls}" data-member="${member.id}">${contents}</div>`;
+        rows.push({ key: `member:${member.id}`, html });
+      }
+    }
+    patchRows($('#members'), rows);
+    return;
+  }
   const order = Object.keys(roles);
   const sorted = [...list].sort((a, b) => (b.online - a.online) || order.indexOf(a.role) - order.indexOf(b.role));
   let lastGroup;
-  const rows = [];
   for (const member of sorted) {
     const group = member.online ? member.role : 'offline';
     if (group !== lastGroup) {

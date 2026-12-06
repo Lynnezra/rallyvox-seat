@@ -1,6 +1,7 @@
 // [fork] 本文件在上游 v0.6.1 基础上只改了一处：成员资料卡里给 MA 及以上多一栏「连接」（IP 与客户端，按需拉取 /api/member-connection；服务端 CONNECTION_LOG=1 才有数据；AGPL-3.0 §5 修改声明）
 // [fork] EVE_AVATAR=1：编辑资料弹窗里，头像由 SeAT 同步的 EVE 主角色决定的账号隐藏「更换头像」按钮、把提示换成 app.profile.avatarManaged；关闭再打开恢复（其它账号 / 开关关时不受影响）
 // [fork seat23] ROOM_LEVELS=3：新建频道的「上级」下拉、CA/CA2 作用范围下拉、挂机频道列表与各频道标签改用层级工具（canHaveChildren / hiddenIn / roomLabel，完整路径）
+// [fork seat30] ROSTER_BY_ROLE=1：资料卡不写「在线 / 离线」（本人所在频道、加入日期等照旧）；临时访客链接的文案与清退计数不再依赖成员 online。(AGPL-3.0 §5 修改声明)
 // 独立弹窗:资料卡与编辑资料、社区设置中心(资料与主色、准入与邀请、黑名单与管理日志)、频道新建 / 设置 / 分享、身份更换、重置密码、个人设置中心(语音与按键绑定、外观)、站长管理
 import { assignable, canAssignGroup, canEnter, canHaveChildren, canManageGroups, canSeeRoom, canSetListenFrom,canShout, hasPeekRule, hasSeeRule, hiddenIn, isGlobal, manages, modes, rank, roles, roomPath, ruleGroups, visibilityRoles, canUseNameColor, hoursToNext, nameColors } from '../model.js';
 import { t, termFor } from '../i18n.js';
@@ -547,11 +548,13 @@ export function initDialogs(ctx) {
     const time = new Intl.DateTimeFormat(ctx.lang, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     const links = ctx.state.invites.filter(item => item.kind === 'temp');
     setHtml($('#temp-link-list'), links.length ? links.map(item => {
-      const online = tempGuests().filter(member => member.temp.linkId === item.id && member.online).length;
+      // [fork seat30] 开关打开时成员对象没有 online,新文案也不含它;这里不按在线过滤,避免留下一个恒为 0 的误导值
+      const online = ctx.state.rosterByRole ? 0 : tempGuests().filter(member => member.temp.linkId === item.id && member.online).length;
       const summary = tr('app.temp.summary', { room: esc(roomName(item.roomId) || tr('app.temp.roomGone')), online, uses: item.maxUses ? `${item.uses}/${item.maxUses}` : item.uses, time: time.format(item.expiresAt) });
       return `<div class="ban-row"><div><strong class="truncate">${esc(item.label || item.code)}</strong><small>${summary}${item.allowTalk ? '' : ` · ${tr('app.temp.listenOnly')}`}</small></div><button class="button" type="button" data-copy-temp="${esc(item.code)}">${tr('app.ui.copy')}</button><button class="button" type="button" data-revoke-temp="${esc(item.id)}">${tr('app.invites.revoke')}</button></div>`;
     }).join('') : `<p class="empty">${tr('app.temp.empty')}</p>`);
-    const count = tempGuests().filter(member => member.online).length;
+    // [fork seat30] 开关打开时用全部可见临时访客数(新文案没有「在线」);关着时保持上游的在线访客数
+    const count = ctx.state.rosterByRole ? tempGuests().length : tempGuests().filter(member => member.online).length;
     setText($('#temp-purge-all'), tr('app.temp.purgeAll', { count }));
     $('#temp-purge-all').disabled = !tempGuests().length;
   }
@@ -764,7 +767,9 @@ export function initDialogs(ctx) {
     if (card.hidden) return;
     const member = members().find(item => item.id === card.dataset.target);
     if (!member) return closeProfile();
-    const location = member.id === ctx.state.member?.id && member.room ? tr('app.profile.inRoom', { room: roomName(member.room) }) : tr(member.online ? 'app.status.online' : 'app.status.offline');
+    // [fork seat30] 开关打开时服务端不再下发 online,别人与本人的资料卡都不再猜在线 / 离线;本人在频道里仍显示频道
+    const self = member.id === ctx.state.member?.id;
+    const location = self && member.room ? tr('app.profile.inRoom', { room: roomName(member.room) }) : ctx.state.rosterByRole ? '' : tr(member.online ? 'app.status.online' : 'app.status.offline');
     setText(card.querySelector('.pc-meta'), [location, talkLabel(member)].filter(Boolean).join(' · ') + (member.joinedAt ? tr('app.profile.joined', { date: ctx.joinedDate.format(member.joinedAt) }) : ''));
     const listening = member.room && member.room === ctx.state.member?.room && member.id !== ctx.state.member.id;
     card.querySelector('.volume')?.toggleAttribute('hidden', !listening);

@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 // [fork] EVE_AVATAR=1：/files/eve-… 由 portrait.mjs 提供 EVE 主角色肖像；上传头像在受管账号上被拒（err.avatarManaged）；启动后 warm() 预取
+// [fork seat30] ROSTER_BY_ROLE=1：仅前端显示层开关；新增 /roster-roles.js 静态模块供成员栏纯函数使用。(AGPL-3.0 §5 修改声明)
 import { t } from './public/i18n.js';
 import { canEnter } from './public/model.js';
 import { baseDomain, body, clearTalk, data, sent, deviceOf, extraOrigins, guildBySlug, hostGuild, digest, event, guildData, guildIdsOf, guildView, host, hubFor, isMemberOf, leaveRoom, localRequest, memberIn, notice, notify, openView, origin, overlayState, overlays, ownerCode, persistUser, pickGuild, placeIn, port, presence, receptionRoom, reject, reply, requestGuild, roomBans, sessionKey, sfuBin, snapshot, store, streams, termParams, userById, voiceHooks, who } from './server/core.mjs';
@@ -53,6 +54,8 @@ const assets = {
   '/model.js': ['model.js', 'text/javascript; charset=utf-8'],
   // [fork] 移动频道的共用纯函数:服务端与浏览器 import 同一份,必须作为静态资源下发(否则前端 app.js 的 import 会 404)。
   '/room-move.js': ['room-move.js', 'text/javascript; charset=utf-8'],
+  // [fork seat30] 成员栏「按职位列人」的纯函数:浏览器与 Node 单测 import 同一份
+  '/roster-roles.js': ['roster-roles.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/i18n/app.js': ['i18n/app.js', 'text/javascript; charset=utf-8'],
   '/i18n/html.js': ['i18n/html.js', 'text/javascript; charset=utf-8'],
